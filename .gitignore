@@ -1,0 +1,41 @@
+# --- Données du concours : CONFIDENTIELLES, ne jamais committer ---
+data/
+audio/
+*.wav
+*.flac
+*.tar
+SHA256SUMS
+Train_*.csv
+Test.csv
+SampleSubmission.csv
+
+# --- Artefacts d'entraînement / d'inférence ---
+checkpoints/
+runs/
+outputs/
+submissions/
+wandb/
+mlruns/
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.arpa
+*.klm
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+*.egg-info/
+
+# --- Divers ---
+.env
+.DS_Store
+.vscode/
+.idea/

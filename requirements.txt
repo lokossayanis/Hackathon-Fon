@@ -1,0 +1,8 @@
+# Socle commun (scripts officiels + outils d'équipe)
+rapidfuzz>=3.6       # requis par official/score.py
+pandas>=2.1
+numpy>=1.26
+soundfile>=0.12
+
+# Ajoutés au fil des décisions d'équipe (modèle, décodeur, export) :
+# torch, transformers, onnxruntime, pyctcdecode, kenlm, ...
