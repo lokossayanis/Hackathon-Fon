@@ -84,16 +84,10 @@ def make_session(model):
 def build_feed(sess, feats):
     """Remplit les entrées du graphe d'après leur rang et leur type (formats HF, sherpa-onnx, NeMo)."""
     feed, main = {}, sess.get_inputs()[0]
-    if len(main.shape) == 2:                                   # (N, T) forme d'onde ou (N, T) déjà prête
-        x = feats[None]
-    elif feats.ndim == 2 and main.shape[1] == feats.shape[1]:  # (N, T, C)
-        x = feats[None]
-    elif feats.ndim == 2:                                      # (N, C, T) : NeMo
-        x = feats.T[None]
-    else:
-        x = feats[None]
+    channels_first = len(main.shape) == 3 and main.shape[1] == feats.shape[-1] and main.shape[2] != feats.shape[-1]
+    x = feats.T[None] if channels_first else feats[None]     # (N, C, T) pour NeMo, sinon (N, T) ou (N, T, C)
     feed[main.name] = np.ascontiguousarray(x, dtype=np.float32)
-    t = x.shape[1] if (len(main.shape) == 2 or x.shape[2] == feats.shape[-1]) else x.shape[2]
+    t = x.shape[2] if channels_first else x.shape[1]
     for i in sess.get_inputs()[1:]:
         if "int" in i.type:
             feed[i.name] = np.array([t], dtype=np.int64 if "64" in i.type else np.int32)
