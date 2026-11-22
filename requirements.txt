@@ -1,6 +1,7 @@
 # Socle commun (scripts officiels + outils d'équipe)
 rapidfuzz>=3.6       # requis par official/score.py
 pandas>=2.1
+pytest>=8
 numpy>=1.26
 soundfile>=0.12
 

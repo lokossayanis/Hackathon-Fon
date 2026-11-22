@@ -56,11 +56,31 @@ Ouvrir [`notebooks/kaggle_setup.ipynb`](notebooks/kaggle_setup.ipynb) et lancer 
 d'entraînement. Il clone ce repo (secret Kaggle `GITHUB_TOKEN`, lecture seule), copie les CSV depuis un dataset Kaggle
 **privé** `fongbe-csv` et télécharge l'audio dans `/kaggle/temp/fongbe`. Activer *Internet* dans les paramètres.
 
+## Manifestes et validation
+
+```bash
+PYTHONPATH=src python scripts/prepare_data.py [--check-audio]       # → data/manifests/*.jsonl + stats.json
+PYTHONPATH=src python scripts/evaluate.py --predictions preds.csv [--log --name … --author … --model … --data … --seed …]
+```
+
+| Split | Contenu | Taille |
+|---|---|---|
+| `train` | fiable hors validation + Bible hors JDG, ≤ 25 s | 63 007 extraits, 137,8 h, 599 voix |
+| `train_uncertain` | incertain ≤ 25 s (usage à décider par expérience) | 69 187 extraits, 196,0 h |
+| `val_general` | `recommended_validation = 1` (voix jamais vues) | 2 396 extraits, 5,2 h, 14 voix |
+| `val_bible` | livre des Juges (JDG) entier, retiré du train | 1 194 extraits, 2,8 h |
+| `test` | Test.csv | 9 407 extraits |
+
+Les prédictions à évaluer : CSV `id, transcription`, texte **brut tonalisé** (avant syllabify). Le chiffre de référence
+est `val_mix` (68 % général + 32 % Bible, comme le test). Chaque expérience est loggée dans
+[`experiments/results.csv`](experiments/README.md).
+
 ## Commandes utiles
 
 ```bash
 python official/syllabify.py                  # auto-test de syllabify
-python official/test_score.py                 # doit afficher 11/11
+python official/test_score.py                 # doit afficher 12/12
+PYTHONPATH=src python -m pytest -q tests      # nos tests
 python scripts/data_stats.py                  # stats des données
 PYTHONPATH=src python -m fongbe_asr.metric --reference ref.csv --submission hyp.csv   # WER pondéré local
 python official/syllabify.py preds.csv submission.csv                                 # fichier à soumettre
