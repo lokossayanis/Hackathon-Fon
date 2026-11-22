@@ -39,3 +39,6 @@ venv/
 .DS_Store
 .vscode/
 .idea/
+
+# --- Poids téléchargés / exportés pour les benchs ---
+models/
