@@ -21,8 +21,9 @@ Prix : 2 500 $ / 1 500 $ / 1 000 $ + 5 000 points Zindi. Durée : 2 à 3 semaine
 | `Train_religious.csv` | Bible, un seul lecteur, 9 livres (GEN → 1KI) | 16 275 | 39,9 | 1 |
 | `Test.csv` | Audio seul | 9 407 | 21,8 | — |
 
-- Audio : WAV mono 16 kHz 16 bits, archives `audio_*.tar` (~2 Go chacune, ≈ 42 Go au total) sur le dataset Hugging Face
-  `JaimeMaLangue/JML-Hackathon-fon-asr-data`. À extraire dans `data/` → `data/audio/...`.
+- Audio : WAV mono 16 kHz 16 bits, 22 archives `audio_*.tar` (~2 Go chacune, 42,4 Go au total) sur le bucket public
+  <https://storage.googleapis.com/fongbe/> (test 2,5 Go, fiable 12,3 Go, Bible 4,6 Go, incertain 22,9 Go).
+  `python scripts/download_audio.py --parts test reliable` télécharge, vérifie et extrait dans `data/audio/...`.
 - Test = **général** (6 382 extraits, 60 voix jamais vues) + **religieux** (3 025 extraits, même lecteur que le train,
   livres retirés : 1-2 Chroniques, 2 Rois, Proverbes, Sophonie, Aggée).
 - Colonnes train : `id, audio_path, transcription, speaker_id, duration` + `recommended_validation` / `protocol` /
@@ -95,6 +96,7 @@ L'entraînement est libre (GPU autorisés).
 
 ## Liens
 
-- Dataset : https://huggingface.co/datasets/JaimeMaLangue/JML-Hackathon-fon-asr-data
+- Audio (bucket public) : https://storage.googleapis.com/fongbe/
+- Dataset Hugging Face : https://huggingface.co/datasets/JaimeMaLangue/JML-Hackathon-fon-asr-data
 - Projet : https://www.jaimemalangue.bj
 - Plan d'attaque d'équipe (doc partagé) : https://claude.ai/artifact/SKtJvgFdjyC1pU3weSE4Tb

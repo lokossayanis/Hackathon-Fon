@@ -28,12 +28,33 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Données : placer les CSV dans `data/`, télécharger les archives `audio_*.tar` depuis le dataset Hugging Face
-(accès à demander), puis :
+### Données
+
+1. Placer les CSV du concours (téléchargés sur Zindi) dans `data/`.
+2. Télécharger l'audio depuis le bucket public des organisateurs (<https://storage.googleapis.com/fongbe/>).
+   Le script vérifie le MD5 de chaque archive, l'extrait dans `data/audio/...` puis la supprime ; il reprend là où il
+   s'est arrêté si on le relance.
 
 ```bash
-cd data && sha256sum -c SHA256SUMS && for f in audio_*.tar; do tar -xf "$f"; done
+python scripts/download_audio.py --parts test               # 2,5 Go — suffit en local
+python scripts/download_audio.py --parts test reliable      # 15 Go — premiers entraînements
+python scripts/download_audio.py --parts all                # 42,4 Go — tout (≈ 45 Go libres nécessaires)
 ```
+
+| Partie | Archives | Taille |
+|---|---|---|
+| `test` | 2 | 2,5 Go |
+| `reliable` | 6 | 12,3 Go |
+| `religious` | 3 | 4,6 Go |
+| `uncertain` | 11 | 22,9 Go |
+
+En local, on ne prend que ce dont on a besoin ; l'entraînement lourd se fait sur Kaggle.
+
+### Kaggle
+
+Ouvrir [`notebooks/kaggle_setup.ipynb`](notebooks/kaggle_setup.ipynb) et lancer ses cellules en tête de chaque notebook
+d'entraînement. Il clone ce repo (secret Kaggle `GITHUB_TOKEN`, lecture seule), copie les CSV depuis un dataset Kaggle
+**privé** `fongbe-csv` et télécharge l'audio dans `/kaggle/temp/fongbe`. Activer *Internet* dans les paramètres.
 
 ## Commandes utiles
 
