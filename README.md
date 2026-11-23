@@ -52,9 +52,22 @@ En local, on ne prend que ce dont on a besoin ; l'entraînement lourd se fait su
 
 ### Kaggle
 
-Ouvrir [`notebooks/kaggle_setup.ipynb`](notebooks/kaggle_setup.ipynb) et lancer ses cellules en tête de chaque notebook
-d'entraînement. Il clone ce repo (secret Kaggle `GITHUB_TOKEN`, lecture seule), copie les CSV depuis un dataset Kaggle
-**privé** `fongbe-csv` et télécharge l'audio dans `/kaggle/temp/fongbe`. Activer *Internet* dans les paramètres.
+Les entraînements se lancent depuis le terminal avec l'outil `kaggle` (`pip install kaggle six`, token dans
+`~/.kaggle/access_token`). Deux datasets **privés** servent d'entrée : `lokossayanis/fongbe-csv` (les CSV) et
+`lokossayanis/fongbe-code` (copie de `src/`, `scripts/`, `official/` — à republier après chaque changement de code :
+`kaggle datasets version -p <dossier> -m "..." --dir-mode zip`).
+
+```bash
+kaggle kernels push -p notebooks/kaggle_baseline        # baseline w2v-BERT (#6), GPU par défaut (T4)
+kaggle kernels status lokossayanis/fongbe-baseline-w2vbert
+kaggle kernels output lokossayanis/fongbe-baseline-w2vbert -p outputs/baseline
+```
+
+- Ne pas passer `--accelerator NvidiaTeslaT4` : c'est « T4 x2 », file d'attente très longue. Le GPU par défaut est un T4.
+- Maximum 2 sessions GPU en même temps par compte ; ~30 h de GPU par semaine.
+- Tester d'abord une version courte (100 steps) avant un long run.
+- [`notebooks/kaggle_setup.ipynb`](notebooks/kaggle_setup.ipynb) : variante interactive (clone du repo via un secret
+  `GITHUB_TOKEN`) pour explorer à la main.
 
 ## Manifestes et validation
 
