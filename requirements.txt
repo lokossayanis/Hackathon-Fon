@@ -5,5 +5,9 @@ pytest>=8
 numpy>=1.26
 soundfile>=0.12
 
+# Entraînement (GPU) — testé avec torch 2.15.0+cu132 / torchaudio 2.11.1 (dernière version publiée)
+torch>=2.15
+torchaudio>=2.11
+
 # Ajoutés au fil des décisions d'équipe (modèle, décodeur, export) :
-# torch, transformers, onnxruntime, pyctcdecode, kenlm, ...
+# transformers, onnxruntime, pyctcdecode, kenlm, ...
