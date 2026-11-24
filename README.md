@@ -25,7 +25,8 @@ notebooks/       explorations
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt pytest
+python -m pytest tests     # si ROS est installé : env -u PYTHONPATH python -m pytest tests
 ```
 
 Données : placer les CSV dans `data/`, télécharger les archives `audio_*.tar` depuis le dataset Hugging Face
@@ -43,6 +44,10 @@ python official/test_score.py                 # doit afficher 11/11
 python scripts/data_stats.py                  # stats des données
 PYTHONPATH=src python -m fongbe_asr.metric --reference ref.csv --submission hyp.csv   # WER pondéré local
 python official/syllabify.py preds.csv submission.csv                                 # fichier à soumettre
+PYTHONPATH=src python -m fongbe_asr.tone_analysis --reference ref.csv --submission hyp.csv \
+    --group-by recommended_validation                                                # confusion des tons, tons vs segments
+PYTHONPATH=src python scripts/units_report.py --with-religious                        # 3 schémas d'unités CTC comparés
+PYTHONPATH=src python scripts/tone_conventions.py                                     # Bible / incertain vs fiable
 python official/measure_frugality.py --weights model/ \
     --command "python infer.py --csv {csv} --root {root} --output {output}" \
     --csv data/Train_reliable.csv --limit 300                                        # contrôle de frugalité
