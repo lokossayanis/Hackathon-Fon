@@ -1,3 +1,4 @@
 date,name,author,model,data,seed,val_general_wer,val_bible_wer,val_mix_wer,val_general_corpus_wer,TER_conditional,SER_without_tones,rtf,size_mb,zindi_public,notes
 2026-11-22,ref-sans-tons,yanis,oracle,val,0,0.4529,0.4576,0.4544,0.4549,0.4555,0.0000,,,,"Référence : texte exact sans aucun ton. Donne l'enjeu des tons (~45 pts)."
 2026-11-24,w2vbert-baseline-7k,yanis,w2v-bert-2.0,reliable,42,0.1514,0.1937,0.1650,0.1528,0.0624,0.1040,,,4.2862,"Kaggle T4, 7000 steps, greedy, fp16 GPU, sans Bible"
+2026-11-24,omni300m-zeroshot,yanis,omniasr-ctc-300m-v2,none,42,0.7446,0.5365,0.6777,0.7420,0.4684,0.4917,,,,"Sans fine-tuning, tête réduite à 36 symboles (lignes pré-entraînées)"
