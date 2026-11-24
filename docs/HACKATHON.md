@@ -53,6 +53,11 @@ Prix : 2 500 $ / 1 500 $ / 1 000 $ + 5 000 points Zindi. Durée : 2 à 3 semaine
 un autre score composite (0,7 × TSER + 0,3 × TER) qui ne sert qu'au diagnostic. Notre implémentation locale calcule les
 deux variantes : `PYTHONPATH=src python -m fongbe_asr.metric --reference ref.csv --submission hyp.csv`.
 
+**Échelle du leaderboard (constatée le 24/11)** : ce n'est pas un pourcentage. Un fichier vide obtient **26,60** et notre
+baseline (16,5 % de WER local) **4,286**. Le score se comporte comme un **nombre moyen d'erreurs syllabiques par extrait**
+(probablement pondéré par √n) : score ≈ 26,6 × WER. Plus bas = mieux. Conséquence : les extraits longs pèsent plus que
+dans un WER normalisé par extrait. Repères : baseline officielle ≈ 5,8 ; objectif 6 % ≈ 1,6.
+
 **La soumission doit être syllabifiée** : `python official/syllabify.py transcriptions.csv submission.csv`.
 
 Baseline officielle (w2v-BERT 2.0, 18 h, Kaggle T4, 2 h 32) : ≈ 21 % (20,6 % val, 21,8 % public, 21,3 % privé).
