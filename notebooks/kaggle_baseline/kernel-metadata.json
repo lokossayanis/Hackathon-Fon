@@ -1,0 +1,13 @@
+{
+  "id": "lokossayanis/fongbe-baseline-w2vbert",
+  "title": "fongbe-baseline-w2vbert",
+  "code_file": "baseline_w2vbert.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["lokossayanis/fongbe-csv", "lokossayanis/fongbe-code"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

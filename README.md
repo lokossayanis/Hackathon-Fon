@@ -29,18 +29,72 @@ pip install -r requirements.txt pytest
 python -m pytest tests     # si ROS est installé : env -u PYTHONPATH python -m pytest tests
 ```
 
-Données : placer les CSV dans `data/`, télécharger les archives `audio_*.tar` depuis le dataset Hugging Face
-(accès à demander), puis :
+### Données
+
+1. Placer les CSV du concours (téléchargés sur Zindi) dans `data/`.
+2. Télécharger l'audio depuis le bucket public des organisateurs (<https://storage.googleapis.com/fongbe/>).
+   Le script vérifie le MD5 de chaque archive, l'extrait dans `data/audio/...` puis la supprime ; il reprend là où il
+   s'est arrêté si on le relance.
 
 ```bash
-cd data && sha256sum -c SHA256SUMS && for f in audio_*.tar; do tar -xf "$f"; done
+python scripts/download_audio.py --parts test               # 2,5 Go — suffit en local
+python scripts/download_audio.py --parts test reliable      # 15 Go — premiers entraînements
+python scripts/download_audio.py --parts all                # 42,4 Go — tout (≈ 45 Go libres nécessaires)
 ```
+
+| Partie | Archives | Taille |
+|---|---|---|
+| `test` | 2 | 2,5 Go |
+| `reliable` | 6 | 12,3 Go |
+| `religious` | 3 | 4,6 Go |
+| `uncertain` | 11 | 22,9 Go |
+
+En local, on ne prend que ce dont on a besoin ; l'entraînement lourd se fait sur Kaggle.
+
+### Kaggle
+
+Les entraînements se lancent depuis le terminal avec l'outil `kaggle` (`pip install kaggle six`, token dans
+`~/.kaggle/access_token`). Deux datasets **privés** servent d'entrée : `lokossayanis/fongbe-csv` (les CSV) et
+`lokossayanis/fongbe-code` (copie de `src/`, `scripts/`, `official/` — à republier après chaque changement de code :
+`kaggle datasets version -p <dossier> -m "..." --dir-mode zip`).
+
+```bash
+kaggle kernels push -p notebooks/kaggle_baseline        # baseline w2v-BERT (#6), GPU par défaut (T4)
+kaggle kernels status lokossayanis/fongbe-baseline-w2vbert
+kaggle kernels output lokossayanis/fongbe-baseline-w2vbert -p outputs/baseline
+```
+
+- Ne pas passer `--accelerator NvidiaTeslaT4` : c'est « T4 x2 », file d'attente très longue. Le GPU par défaut est un T4.
+- Maximum 2 sessions GPU en même temps par compte ; ~30 h de GPU par semaine.
+- Tester d'abord une version courte (100 steps) avant un long run.
+- [`notebooks/kaggle_setup.ipynb`](notebooks/kaggle_setup.ipynb) : variante interactive (clone du repo via un secret
+  `GITHUB_TOKEN`) pour explorer à la main.
+
+## Manifestes et validation
+
+```bash
+PYTHONPATH=src python scripts/prepare_data.py [--check-audio]       # → data/manifests/*.jsonl + stats.json
+PYTHONPATH=src python scripts/evaluate.py --predictions preds.csv [--log --name … --author … --model … --data … --seed …]
+```
+
+| Split | Contenu | Taille |
+|---|---|---|
+| `train` | fiable hors validation + Bible hors JDG, ≤ 25 s | 63 007 extraits, 137,8 h, 599 voix |
+| `train_uncertain` | incertain ≤ 25 s (usage à décider par expérience) | 69 187 extraits, 196,0 h |
+| `val_general` | `recommended_validation = 1` (voix jamais vues) | 2 396 extraits, 5,2 h, 14 voix |
+| `val_bible` | livre des Juges (JDG) entier, retiré du train | 1 194 extraits, 2,8 h |
+| `test` | Test.csv | 9 407 extraits |
+
+Les prédictions à évaluer : CSV `id, transcription`, texte **brut tonalisé** (avant syllabify). Le chiffre de référence
+est `val_mix` (68 % général + 32 % Bible, comme le test). Chaque expérience est loggée dans
+[`experiments/results.csv`](experiments/README.md).
 
 ## Commandes utiles
 
 ```bash
 python official/syllabify.py                  # auto-test de syllabify
-python official/test_score.py                 # doit afficher 11/11
+python official/test_score.py                 # doit afficher 12/12
+PYTHONPATH=src python -m pytest -q tests      # nos tests
 python scripts/data_stats.py                  # stats des données
 PYTHONPATH=src python -m fongbe_asr.metric --reference ref.csv --submission hyp.csv   # WER pondéré local
 python official/syllabify.py preds.csv submission.csv                                 # fichier à soumettre
