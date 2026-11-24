@@ -50,6 +50,9 @@ def main():
         syls = [syllabify(u.text) for u in items]
         report[name] = {"words": write(words, a.out / f"{name}.words.txt"),
                         "syl": write(syls, a.out / f"{name}.syl.txt")}
+        if not name.startswith("val"):      # liste de mots (unigrammes) pour le décodeur pyctcdecode
+            (a.out / f"{name}.unigrams.txt").write_text("\n".join(sorted({w for l in words for w in l.split()})),
+                                                       encoding="utf-8")
     # recouvrement : part des phrases de validation déjà vues mot pour mot dans le corpus LM
     seen = set((a.out / "general.words.txt").read_text(encoding="utf-8").splitlines()) | \
         set((a.out / "bible.words.txt").read_text(encoding="utf-8").splitlines())
