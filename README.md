@@ -25,7 +25,8 @@ notebooks/       explorations
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt          # socle : données, métrique, évaluation, inférence CPU
+pip install -r requirements-train.txt    # en plus pour entraîner en local sur GPU (torch, transformers)
 ```
 
 ### Données
