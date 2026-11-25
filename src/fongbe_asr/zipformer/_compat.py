@@ -30,13 +30,30 @@ def _swoosh_and_deriv(x: torch.Tensor, shift: float, bias: float) -> tuple[torch
     return y.to(x.dtype), (torch.sigmoid(xf - shift) - 0.08).to(x.dtype)
 
 
+class _SwooshFunction(torch.autograd.Function):
+    """Comme le noyau de k2 : ne garde que l'entrée pour la rétropropagation et recalcule la dérivée.
+    (L'autograd naïf garderait plusieurs intermédiaires fp32 par activation : +2 Go sur une 4050.)"""
+
+    @staticmethod
+    def forward(ctx, x, shift, bias):
+        ctx.save_for_backward(x)
+        ctx.shift = shift
+        return _swoosh(x, shift, bias)
+
+    @staticmethod
+    def backward(ctx, grad):
+        (x,) = ctx.saved_tensors
+        deriv = torch.sigmoid(x.float() - ctx.shift) - 0.08
+        return (grad.float() * deriv).to(x.dtype), None, None
+
+
 # API de k2 utilisée par scaling.py
 def swoosh_l(x):
-    return _swoosh(x, _L_SHIFT, _L_BIAS)
+    return _SwooshFunction.apply(x, _L_SHIFT, _L_BIAS)
 
 
 def swoosh_r(x):
-    return _swoosh(x, _R_SHIFT, _R_BIAS)
+    return _SwooshFunction.apply(x, _R_SHIFT, _R_BIAS)
 
 
 def swoosh_l_forward(x):

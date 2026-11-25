@@ -23,6 +23,7 @@ val_mix, poids seuls), preds-epoch-N-{cur,avg}.csv.
 from __future__ import annotations
 
 import argparse
+import os
 import copy
 import json
 import logging
@@ -34,7 +35,9 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-import torch
+# avant le premier usage de CUDA : limite la fragmentation entre entraînement et validation (OOM sur 6 Go sinon)
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+import torch  # noqa: E402
 import torch.nn.functional as F
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -295,7 +298,7 @@ def main() -> int:
     for split in ("val_general", "val_bible"):
         items = load_items(manifests / f"{split}.jsonl", None, a.limit_val, a.seed)
         ds = UtteranceSet(items, a.data, speed_perturb=False)
-        bs = DurationBatchSampler([u["duration"] for u in items], a.max_duration * 2, shuffle=False, seed=0)
+        bs = DurationBatchSampler([u["duration"] for u in items], a.max_duration, shuffle=False, seed=0)
         val_loaders[split] = (torch.utils.data.DataLoader(ds, batch_sampler=bs, collate_fn=collate,
                                                           num_workers=min(2, a.num_workers),
                                                           worker_init_fn=worker_init), items)
@@ -384,6 +387,8 @@ def main() -> int:
                         "val": r}, a.exp / "best.pt")
             log.info(f"  nouveau meilleur val_mix {best:.4f} ({tag}, epoch {epoch}) → best.pt")
         del avg_eval
+        if device.type == "cuda":
+            torch.cuda.empty_cache()          # rend la mémoire de la validation avant de reprendre l'entraînement
         torch.save({"model": model.state_dict(), "model_avg": model_avg.state_dict(),
                     "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "epoch": epoch,
                     "batch_idx": batch_idx, "best": best}, a.exp / f"epoch-{epoch}.pt")
