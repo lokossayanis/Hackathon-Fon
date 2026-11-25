@@ -20,6 +20,11 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                    "alpha", "beta", "beam"}
   router          optionnel : {"weights": "router.json"} — détecteur du lecteur biblique (#16) ; les extraits
                   détectés sont décodés avec le LM "bible" (alpha / beta propres), les autres avec "general"
+  student         optionnel : second modèle CTC pour le rescorage (#15) : {"model": "student.int8.onnx",
+                  "tokens": "tokens.txt", "frontend": "fbank"} ; ses colonnes sont remises dans l'ordre de `vocab`
+                  (`|` de l'élève = espace)
+  decoder.rescore optionnel : {"nbest": 16, "weights": [0.5, 0.5]} — le beam + LM propose un N-best, chaque
+                  hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève) (`fongbe_asr.rescore`)
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
@@ -112,13 +117,45 @@ class Acoustic:
         return out - np.log(np.exp(out).sum(1, keepdims=True))     # log-probs normalisés sur notre vocabulaire
 
 
+class Student:
+    """Second modèle CTC (élève Zipformer, #15) : fbank 80 → ONNX (x, x_lens) → log-probs remises dans l'ordre de
+    `vocab`, pour que le rescorage utilise les mêmes indices d'hypothèse pour les deux modèles."""
+
+    def __init__(self, cfg, base, vocab):
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 1
+        so.inter_op_num_threads = 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.enable_cpu_mem_arena = False
+        so.enable_mem_pattern = False
+        self.sess = ort.InferenceSession(str(base / cfg["model"]), so, providers=["CPUExecutionProvider"])
+        if cfg.get("frontend", "fbank") != "fbank":
+            raise ValueError("élève : seul le frontend fbank est pris en charge")
+        symbols = [line.split(" ")[0] for line in (base / cfg["tokens"]).read_text(encoding="utf-8").splitlines()
+                   if line.strip()]
+        sym = {("|" if s == " " else s): i for i, s in enumerate(symbols)}
+        sym[vocab[0]] = 0                                       # blank en 0 des deux côtés
+        missing = [t for t in vocab if ("|" if t == " " else t) not in sym]
+        if missing or len(symbols) != len(vocab):
+            raise ValueError(f"vocabulaire élève incompatible : manquants {missing}, {len(symbols)} vs {len(vocab)}")
+        self.columns = np.array([sym["|" if t == " " else t] for t in vocab])
+
+    def __call__(self, x):
+        from fongbe_asr.features import fbank
+        feats = fbank(x)
+        if len(feats) < 16:                                     # trop court pour le sous-échantillonnage
+            return np.zeros((1, len(self.columns)), np.float32)
+        lp, lens = self.sess.run(None, {"x": feats[None], "x_lens": np.array([len(feats)], dtype=np.int64)})
+        return lp[0, : int(lens[0])][:, self.columns].astype(np.float32)
+
+
 # ---------------------------------------------------------------- décodage
 
 class Greedy:
     def __init__(self, vocab):
         self.vocab = vocab
 
-    def __call__(self, lp, route=None):
+    def __call__(self, lp, route=None, extra=()):
         ids, out, prev = lp.argmax(1), [], -1
         for i in ids:
             if i != prev and i != 0:
@@ -131,6 +168,8 @@ class PyCTC:
     def __init__(self, vocab, cfg, base):
         from pyctcdecode import build_ctcdecoder
         self.beam = int(cfg.get("beam", 32))
+        self.rescore = cfg.get("rescore")
+        self.index = {t: i for i, t in enumerate(vocab)}
         lms = cfg["lm"] if isinstance(cfg["lm"], dict) else {"general": cfg["lm"]}
         self.decoders = {}
         for name, spec in lms.items():
@@ -142,9 +181,13 @@ class PyCTC:
                 [""] + vocab[1:], kenlm_model_path=str(base / spec["path"]), unigrams=unigrams,
                 alpha=float(spec.get("alpha", cfg.get("alpha", 0.5))), beta=float(spec.get("beta", cfg.get("beta", 1.0))))
 
-    def __call__(self, lp, route=None):
+    def __call__(self, lp, route=None, extra=()):
         dec = self.decoders.get(route or "general", self.decoders.get("general"))
-        return dec.decode(lp, beam_width=self.beam)
+        if not self.rescore:
+            return dec.decode(lp, beam_width=self.beam)
+        from fongbe_asr.rescore import rescore
+        beams = dec.decode_beams(lp, beam_width=self.beam)
+        return rescore(beams, [lp, *extra], self.rescore["weights"], self.index, int(self.rescore.get("nbest", 16)))
 
 
 def make_decoder(vocab, cfg, base):
@@ -175,6 +218,10 @@ def main():
     cfg, base = json.loads(cfg_path.read_text(encoding="utf-8")), cfg_path.parent
     model = Acoustic(cfg, base)
     decoder = make_decoder(model.vocab, cfg.get("decoder", {}), base)
+    student = Student(cfg["student"], base, model.vocab) if cfg.get("student") else None
+    weights = cfg.get("decoder", {}).get("rescore", {}).get("weights", [])
+    if student and len(weights) != 2:
+        sys.exit("config : avec un élève, decoder.rescore.weights doit avoir 2 poids (professeur, élève)")
     router = None
     if cfg.get("router"):
         from fongbe_asr.router import Router
@@ -186,27 +233,36 @@ def main():
         (dump / "vocab.json").write_text(json.dumps(model.vocab, ensure_ascii=False), encoding="utf-8")
     with open(a.csv, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "route_s": 0.0, "decode_s": 0.0, "audio_s": 0.0,
-          "chunks": 0, "routed_bible": 0}
+    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "student_s": 0.0, "route_s": 0.0, "decode_s": 0.0,
+          "audio_s": 0.0, "chunks": 0, "routed_bible": 0}
     out, routes, root = [], [], Path(a.root)
     for r in rows:
         x = read_wav(root / r["audio_path"])
         st["audio_s"] += len(x) / SR
         t0 = time.perf_counter()
-        lps = [model(p) for p in split_on_silence(x, max_chunk) if len(p) >= SR // 20]
+        chunks = [p for p in split_on_silence(x, max_chunk) if len(p) >= SR // 20]
+        lps = [model(p) for p in chunks]
         lp = np.concatenate(lps) if lps else np.zeros((1, len(model.vocab)), np.float32)
+        ts = time.perf_counter()
+        extra = ()
+        if student:
+            sl = [student(p) for p in chunks]
+            extra = (np.concatenate(sl) if sl else np.zeros((1, len(model.vocab)), np.float32),)
         tr = time.perf_counter()
+        st["student_s"] += tr - ts
         route = router(x) if router else "general"
         st["routed_bible"] += route == "bible"
         routes.append((r["id"], route))
         t1 = time.perf_counter()
         st["route_s"] += t1 - tr
-        text = " ".join(decoder(lp, route).split())
-        st["acoustic_s"] += tr - t0
+        text = " ".join(decoder(lp, route, extra).split())
+        st["acoustic_s"] += ts - t0
         st["decode_s"] += time.perf_counter() - t1
         st["chunks"] += len(lps)
         if dump:
             np.save(dump / f"{r['id']}.npy", lp.astype(np.float16))
+            if extra:
+                np.save(dump / f"{r['id']}.student.npy", extra[0].astype(np.float16))
         out.append((r["id"], text))
 
     with open(a.output, "w", encoding="utf-8", newline="") as f:
@@ -224,7 +280,7 @@ def main():
             w = csv.writer(f); w.writerow(["id", "route"]); w.writerows(routes)
     st["total_s"] = time.perf_counter() - t_start
     if st["audio_s"]:
-        for k in ("acoustic", "route", "decode", "total"):
+        for k in ("acoustic", "student", "route", "decode", "total"):
             st[f"{k}_rtf"] = st[f"{k}_s"] / st["audio_s"]
     st = {k: round(v, 4) if isinstance(v, float) else v for k, v in st.items()}
     print(json.dumps(st), file=sys.stderr)
