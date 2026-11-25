@@ -1,0 +1,28 @@
+# Inférence livrée (#21) : audio → soumission, CPU, hors ligne, sans torch.
+#
+#   python scripts/export/build_system.py ... --out system      # assemble les poids
+#   docker build -f docker/Dockerfile -t fongbe-asr .
+#   docker run --rm --network none --cpus 1 -v "$PWD/data:/data" fongbe-asr \
+#       --csv /data/Test.csv --root /data --output /data/submission.csv --format submission
+#
+# Avant la soumission finale : remplacer le tag de l'image de base par son digest (`docker inspect python:3.12-slim`).
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+
+WORKDIR /app
+COPY requirements-infer.txt .
+# kenlm se compile depuis ses sources (commit figé) ; les outils de compilation sont retirés ensuite
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ cmake zlib1g-dev libbz2-dev liblzma-dev \
+ && pip install --no-cache-dir --no-deps -r requirements-infer.txt \
+ && apt-get purge -y g++ cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+
+COPY infer.py .
+COPY official/syllabify.py official/
+COPY src/fongbe_asr/__init__.py src/fongbe_asr/router.py src/fongbe_asr/
+COPY system/ system/
+
+ENTRYPOINT ["python", "infer.py", "--config", "system/config.json"]
