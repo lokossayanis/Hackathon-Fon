@@ -1,0 +1,9 @@
+# Entraînement local (GPU) : le socle + torch / transformers. Inutile pour l'évaluation et l'inférence CPU.
+#   pip install -r requirements-train.txt
+# Sur Kaggle, ne pas installer ce fichier (torch y est préinstallé) : installer seulement transformers==5.24.1.
+-r requirements.txt
+
+# Testé avec torch 2.15.0+cu132 / torchaudio 2.11.1 (dernière version publiée) sur RTX 4050
+torch>=2.15
+torchaudio>=2.11
+transformers==5.24.1   # même version que les notebooks Kaggle ; Omnilingual (OmniASRForCTC) demande >= 5.21

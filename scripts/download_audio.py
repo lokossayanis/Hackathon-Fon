@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import shutil
 import sys
 import tarfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -53,8 +55,20 @@ def md5sum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download(url: str, target: Path, size: int) -> None:
-    """Téléchargement reprenable (en-tête Range) avec progression."""
+def download(url: str, target: Path, size: int, attempts: int = 30) -> None:
+    """Téléchargement reprenable : en cas de coupure ou de timeout, on reprend où on en était (en-tête Range)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_once(url, target, size)
+        except (OSError, http.client.HTTPException) as e:   # TimeoutError, ConnectionResetError, IncompleteRead…
+            if attempt == attempts:
+                raise
+            wait = min(60, 5 * attempt)
+            print(f"\n  coupure ({type(e).__name__}: {e}), reprise dans {wait} s ({attempt}/{attempts})", flush=True)
+            time.sleep(wait)
+
+
+def _download_once(url: str, target: Path, size: int) -> None:
     done = target.stat().st_size if target.exists() else 0
     if done == size:
         return
