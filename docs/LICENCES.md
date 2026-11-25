@@ -16,6 +16,7 @@ PyPI, GitHub).
 | Ressource | Version / lien | Licence | Commercial | Usage chez nous | Statut |
 |---|---|---|---|---|---|
 | Omnilingual ASR CTC-300M | [facebook/omniASR-CTC-300M](https://huggingface.co/facebook/omniASR-CTC-300M) | Apache-2.0 | Oui | Candidat principal (#7) | ✅ |
+| Omnilingual ASR CTC-300M / 1B, portage Transformers | [hf-audio/omniasr-ctc-300m-v2](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2), [-1b-v2](https://huggingface.co/hf-audio/omniasr-ctc-1b-v2) (`OmniASRForCTC`, transformers ≥ 5.21) | Apache-2.0 | Oui | **Point de départ réel du fine-tuning** (#7, #9) et de l'export ONNX (#19) | ✅ |
 | Omnilingual CTC-300M, export ONNX int8 | [csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12](https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12) | Apache-2.0 (fichier LICENSE du dépôt) | Oui | Benchmark RTF (#5) | ✅ |
 | Omnilingual ASR CTC-1B | [facebook/omniASR-CTC-1B](https://huggingface.co/facebook/omniASR-CTC-1B) | Apache-2.0 | Oui | Professeur possible (1 032 Mo en int8 : non livrable) | ✅ |
 | w2v-BERT 2.0 | [facebook/w2v-bert-2.0](https://huggingface.co/facebook/w2v-bert-2.0) | MIT | Oui | Baseline officielle, professeur (#6) | ✅ |
