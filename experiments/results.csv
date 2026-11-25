@@ -3,4 +3,4 @@ date,name,author,model,data,seed,val_general_wer,val_bible_wer,val_mix_wer,val_g
 2026-11-24,w2vbert-baseline-7k,yanis,w2v-bert-2.0,reliable,42,0.1514,0.1937,0.1650,0.1528,0.0624,0.1040,,,4.2862,"Kaggle T4, 7000 steps, greedy, fp16 GPU, sans Bible"
 2026-11-24,omni300m-zeroshot,yanis,omniasr-ctc-300m-v2,none,42,0.7446,0.5365,0.6777,0.7420,0.4684,0.4917,,,,"Sans fine-tuning, tête réduite à 36 symboles (lignes pré-entraînées)"
 2026-11-25,omni300m-18k,Yanis,omniasr-ctc-300m-v2,reliable+bible,42,0.1595,0.0479,0.1236,0.1607,0.0443,0.1119,,,3.4017,"18k steps, batch 8x2, lr 5e-5, tête réduite init pré-entraînée, fp32 GPU greedy"
-2026-11-25,omni300m-18k-kenlm4,Yanis,omniasr-ctc-300m-v2+kn4,reliable+bible,42,0.1268,0.0382,0.0983,0.1283,0.0358,0.0874,,,,"beam 64, alpha 0.7, beta 2, LM mots ordre 4 KN modifié (train seul pour la val ; train+val pour le test), pyctcdecode"
+2026-11-25,omni300m-18k-kenlm4,Yanis,omniasr-ctc-300m-v2+kn4,reliable+bible,42,0.1268,0.0382,0.0983,0.1283,0.0358,0.0874,,,2.6783,"beam 64, alpha 0.7, beta 2, LM mots ordre 4 KN modifié (train seul pour la val ; train+val pour le test), pyctcdecode"
