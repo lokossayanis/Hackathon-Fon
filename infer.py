@@ -23,8 +23,10 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
   student         optionnel : second modèle CTC pour le rescorage (#15) : {"model": "student.int8.onnx",
                   "tokens": "tokens.txt", "frontend": "fbank"} ; ses colonnes sont remises dans l'ordre de `vocab`
                   (`|` de l'élève = espace)
-  decoder.rescore optionnel : {"nbest": 16, "weights": [0.5, 0.5]} — le beam + LM propose un N-best, chaque
-                  hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève) (`fongbe_asr.rescore`)
+  decoder.rescore optionnel : {"nbest": 16, "weights": [0.5, 0.5], "prune_history": false} — le beam + LM propose
+                  un N-best, chaque hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève)
+                  (`fongbe_asr.rescore`). prune_history=true donne le même top-1 que le décodage sans rescorage (meilleur
+                  de 0,1 point) mais un N-best plus court (7,6 hypothèses en moyenne sur val_general, 2 sur val_bible)
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
@@ -186,7 +188,7 @@ class PyCTC:
         if not self.rescore:
             return dec.decode(lp, beam_width=self.beam)
         from fongbe_asr.rescore import rescore
-        beams = dec.decode_beams(lp, beam_width=self.beam)
+        beams = dec.decode_beams(lp, beam_width=self.beam, prune_history=bool(self.rescore.get("prune_history", False)))
         return rescore(beams, [lp, *extra], self.rescore["weights"], self.index, int(self.rescore.get("nbest", 16)))
 
 
