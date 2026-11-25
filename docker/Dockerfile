@@ -16,9 +16,9 @@ WORKDIR /app
 COPY requirements-infer.txt .
 # kenlm se compile depuis ses sources (commit figé) ; les outils de compilation sont retirés ensuite
 RUN apt-get update \
- && apt-get install -y --no-install-recommends g++ cmake zlib1g-dev libbz2-dev liblzma-dev \
+ && apt-get install -y --no-install-recommends build-essential cmake zlib1g-dev libbz2-dev liblzma-dev \
  && pip install --no-cache-dir --no-deps -r requirements-infer.txt \
- && apt-get purge -y g++ cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+ && apt-get purge -y build-essential cmake && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 
 COPY infer.py .
 COPY official/syllabify.py official/
