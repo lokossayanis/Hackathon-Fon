@@ -24,10 +24,22 @@ PYTHONPATH=src python scripts/decode/tune_decoding.py --logprobs data/logits/val
   sur val_general par rapport à beam 32, et rien sur la Bible.
 - Le glouton reproduit à l'identique `val_report.json` du notebook (15,95 % / 4,79 %) : mêmes log-probs, même métrique.
 
+## Système livré int8 CPU
+
+Export : `export_omni.py --checkpoint models/omni300m_ft/model` → `model.int8.onnx` 355 Mo, décodage glouton identique à
+PyTorch sur 8 extraits de contrôle. Comparaison sur 1 500 extraits de validation tirés au hasard (1 000 général, 500
+Bible, 3,4 h), log-probs de `infer.py --dump-logits` contre celles du notebook, mêmes LM et réglages :
+
+| Log-probs | val_general glouton | val_general LM | val_bible LM | val_mix LM |
+|---|---|---|---|---|
+| fp32 GPU (notebook) | 16,81 % | 13,43 % | 3,57 % | 10,26 % |
+| **int8 CPU (système livré)** | 16,87 % | 13,45 % | 3,53 % | **10,26 %** |
+
+La quantification int8 ne coûte rien de mesurable. RTF de l'encodeur 0,43 à 0,45 avec 4 processus simultanés sur la
+machine (0,36 seul). Système assemblé (`build_system.py`, LM `--final`, routeur) : **361,7 Mo**.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le
   train, le LM Bible devrait apporter davantage, sans qu'on puisse le mesurer ici.
-- Pour le test, réapprendre les LM sur train + validation (plus de texte, mêmes réglages).
-- Ces chiffres viennent du modèle fp32 : à remesurer avec les log-probs du système livré int8 CPU
-  (`infer.py --dump-logits`), puis vérifier que le réglage tient.
+- LM de soumission : train + validation (`build_corpus.py --final`), mêmes réglages.
