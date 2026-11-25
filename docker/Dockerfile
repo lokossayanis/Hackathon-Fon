@@ -5,8 +5,8 @@
 #   docker run --rm --network none --cpus 1 -v "$PWD/data:/data" fongbe-asr \
 #       --csv /data/Test.csv --root /data --output /data/submission.csv --format submission
 #
-# Avant la soumission finale : remplacer le tag de l'image de base par son digest (`docker inspect python:3.12-slim`).
-FROM python:3.12-slim
+# Image de base figée par son digest (python:3.12-slim au 2026-11-25) : la build reste identique si le tag bouge.
+FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
