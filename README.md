@@ -107,4 +107,4 @@ python official/measure_frugality.py --weights model/ \
 
 - Une branche par issue, PR vers `main`, revue par un coéquipier.
 - Chaque expérience note : config, seed, score de validation (voix `recommended_validation`), RTF.
-- Toute ressource externe (modèle, texte) est ajoutée au registre des licences avant usage.
+- Toute ressource externe (modèle, texte) est ajoutée au [registre des licences](docs/LICENCES.md) avant usage.
