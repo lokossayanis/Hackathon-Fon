@@ -5,6 +5,10 @@ Règlement : uniquement les transcriptions du concours, aucun texte externe, auc
 validation (`val_general`) et le livre de validation (`val_bible`) sont exclus pour ne pas tricher à la mesure.
 
     PYTHONPATH=src python scripts/lm/build_corpus.py [--with-uncertain] [--out data/lm]
+    PYTHONPATH=src python scripts/lm/build_corpus.py --final --out data/lm_final   # LM de soumission (#20)
+
+`--final` remet la validation dans les corpus (voix val_general → LM général, livre de validation → LM Bible) : plus
+de texte pour décoder le test, avec les réglages trouvés sur la validation. Ces LM ne servent plus à mesurer.
 
 Sorties (une phrase par ligne, texte normalisé `target` = celui que le modèle acoustique apprend) :
   general.words.txt / bible.words.txt     mots tonals            → LM de mots (décodage CTC caractères)
@@ -34,6 +38,7 @@ def main():
     ap.add_argument("--out", type=Path, default=Path("data/lm"))
     ap.add_argument("--val-book", default="JDG")
     ap.add_argument("--with-uncertain", action="store_true", help="ajoute le texte de Train_uncertain au LM général")
+    ap.add_argument("--final", action="store_true", help="ajoute la validation aux corpus (LM de soumission)")
     a = ap.parse_args()
 
     splits, _ = build_splits(a.data, a.val_book, max_train_duration=1e9)   # le LM n'a pas de limite de durée
@@ -41,6 +46,9 @@ def main():
     if a.with_uncertain:
         general += splits["train_uncertain"]
     bible = [u for u in splits["train"] if u.source == "religious"]
+    if a.final:
+        general += splits["val_general"]
+        bible += splits["val_bible"]
     sets = {"general": general, "bible": bible, "val_general": splits["val_general"], "val_bible": splits["val_bible"]}
 
     a.out.mkdir(parents=True, exist_ok=True)
@@ -60,6 +68,7 @@ def main():
         lines = (a.out / f"{v}.words.txt").read_text(encoding="utf-8").splitlines()
         report[v]["exact_overlap"] = round(sum(l in seen for l in lines) / max(len(lines), 1), 4)
     report["with_uncertain"] = a.with_uncertain
+    report["final"] = a.final
     (a.out / "corpus_stats.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, indent=1, ensure_ascii=False))
 
