@@ -58,6 +58,12 @@ baseline (16,5 % de WER local) **4,286**. Le score se comporte comme un **nombre
 (probablement pondéré par √n) : score ≈ 26,6 × WER. Plus bas = mieux. Conséquence : les extraits longs pèsent plus que
 dans un WER normalisé par extrait. Repères : baseline officielle ≈ 5,8 ; objectif 6 % ≈ 1,6.
 
+**Leaderboard public au 25/11** : environ 40 équipes sont entre 0,07 et 0,45, puis il y a un trou, puis le reste à partir
+de 1,87 (nous : 2,68, 81ᵉ). 0,07 correspond à environ 0,3 % d'erreurs de syllabes, tons compris, sur des voix jamais
+vues : ce n'est pas crédible pour un système conforme. C'est très probablement l'usage du corpus public ci-dessous (voir
+Règles clés). Nos vrais concurrents sont le groupe à partir de 1,87 (meilleur : 1,875, soit ≈ 7 % de WER). Question posée
+aux organisateurs sur le forum.
+
 **La soumission doit être syllabifiée** : `python official/syllabify.py transcriptions.csv submission.csv`.
 
 Baseline officielle (w2v-BERT 2.0, 18 h, Kaggle T4, 2 h 32) : ≈ 21 % (20,6 % val, 21,8 % public, 21,3 % privé).
@@ -85,6 +91,11 @@ L'entraînement est libre (GPU autorisés).
 - Modèles pré-entraînés : ouverts à tous, déclarés, comptés dans la taille, **licence autorisant l'usage commercial**
   (exclut par ex. MMS de Meta, CC-BY-NC).
 - Texte biblique : **uniquement** celui de `Train_religious.csv`. Aucune autre donnée du corpus J'aime Ma Langue.
+- ⛔ **Corpus public `JaimeMaLangue/JML-fon-speech-v1` (Hugging Face, publié le 19/11/2026) : INTERDIT.** C'est un autre
+  extrait du corpus J'aime Ma Langue (mêmes codes de voix `JML_S…`), avec des transcriptions tonales validées. Ne pas le
+  télécharger, ne pas s'en servir pour entraîner, régler, filtrer ou décoder, même indirectement (LM, pseudo-labels,
+  recherche de doublons). Sa licence (CC-BY-SA) n'y change rien : c'est le règlement du concours qui s'applique, et les
+  ressources du top 10 sont vérifiées.
 - Pas de correction manuelle des transcriptions ; filtrage et pondération automatiques autorisés.
 - Pas d'AutoML. Outils open source uniquement, pas de service payant.
 - Données **confidentielles** : pas de redistribution, pas de publication sans accord écrit, suppression en fin de
