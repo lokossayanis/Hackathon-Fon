@@ -84,6 +84,16 @@ PYTHONPATH=src python scripts/evaluate.py --predictions preds.csv [--log --name 
 | `val_bible` | livre des Juges (JDG) entier, retiré du train | 1 194 extraits, 2,8 h |
 | `test` | Test.csv | 9 407 extraits |
 
+Entraînement local (ou Kaggle) sur n'importe quel manifeste, avec la recette Omnilingual de #7 :
+
+```bash
+PYTHONPATH=src python scripts/train_ctc.py --train data/manifests/train.jsonl --name mon-essai --steps 3000 \
+    [--batch-seconds 160 --freeze-layers 8 --optim adamw8bit] [--log --author …]   # → runs/mon-essai/
+python scripts/download_audio.py --parts reliable --only data/manifests/mon_manifeste.jsonl  # audio de ce manifeste seul
+```
+
+A/B des données incertaines (#9) : [`experiments/ab9_incertain.md`](experiments/ab9_incertain.md).
+
 Les prédictions à évaluer : CSV `id, transcription`, texte **brut tonalisé** (avant syllabify). Le chiffre de référence
 est `val_mix` (68 % général + 32 % Bible, comme le test). Chaque expérience est loggée dans
 [`experiments/results.csv`](experiments/README.md).
