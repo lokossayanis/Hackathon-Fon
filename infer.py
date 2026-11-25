@@ -68,8 +68,8 @@ def split_on_silence(x, max_s, search_s=3.0, frame_s=0.02):
 
 
 def frontend(x, kind):
-    if kind == "raw":
-        return (x - x.mean()) / np.sqrt(x.var() + 1e-7)
+    if kind == "raw":                       # = OmniASRFeatureExtractor : variance biaisée, eps 1e-5 sous la racine
+        return (x - x.mean()) / np.sqrt(x.var() + 1e-5)
     if kind == "raw_unnorm":
         return x
     raise ValueError(f"frontend inconnu : {kind}")
