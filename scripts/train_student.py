@@ -4,6 +4,13 @@
     PYTHONPATH=src python scripts/train_student.py --exp runs/smoke --max-train-utts 2000 --epochs 1 --limit-val 200
     PYTHONPATH=src python scripts/train_student.py --exp runs/student-small --resume    # reprend au dernier epoch
 
+Sur un laptop (RAM partagée avec le bureau), lancer dans une unité systemd plafonnée : en cas de manque de mémoire,
+seul l'entraînement est tué, pas la session (systemd-oomd a déjà fermé une session avec 8 workers). ≈ 3 Go en pratique.
+
+    systemd-run --user --unit=fongbe-student --working-directory=$PWD -p MemoryMax=5G -p MemoryHigh=4500M \\
+        -p MemorySwapMax=0 -E PYTHONPATH=src .venv/bin/python scripts/train_student.py --exp runs/student-small
+    journalctl --user -u fongbe-student -f        # suivre ;  systemctl --user stop fongbe-student   # arrêter
+
 Recette d'icefall (zipformer, CTC seul) : ScaledAdam + Eden, SpecAugment, perturbation de vitesse 0,9/1,1, moyenne
 glissante des poids (`model_avg`), bf16. Features fbank 80 calculées à la volée par les workers (kaldi-native-fbank).
 
@@ -241,7 +248,8 @@ def main() -> int:
     ap.add_argument("--avg-period", type=int, default=200)
     ap.add_argument("--no-speed-perturb", action="store_true")
     ap.add_argument("--no-spec-augment", action="store_true")
-    ap.add_argument("--num-workers", type=int, default=8)
+    ap.add_argument("--num-workers", type=int, default=3,
+                    help="workers de chargement audio (2 suffisent à saturer la 4050 ; 8 ont saturé la RAM du laptop)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--max-train-utts", type=int, default=0, help="sous-échantillon (tests rapides)")
     ap.add_argument("--limit-val", type=int, default=0, help="extraits de validation par split (tests rapides)")
@@ -282,14 +290,15 @@ def main() -> int:
     sampler = DurationBatchSampler([u["duration"] for u in train_items], a.max_duration, shuffle=True, seed=a.seed)
     train_loader = torch.utils.data.DataLoader(
         train_set, batch_sampler=sampler, collate_fn=collate, num_workers=a.num_workers, worker_init_fn=worker_init,
-        persistent_workers=a.num_workers > 0, prefetch_factor=4 if a.num_workers else None, pin_memory=True)
+        persistent_workers=a.num_workers > 0, prefetch_factor=2 if a.num_workers else None, pin_memory=True)
     val_loaders = {}
     for split in ("val_general", "val_bible"):
         items = load_items(manifests / f"{split}.jsonl", None, a.limit_val, a.seed)
         ds = UtteranceSet(items, a.data, speed_perturb=False)
         bs = DurationBatchSampler([u["duration"] for u in items], a.max_duration * 2, shuffle=False, seed=0)
         val_loaders[split] = (torch.utils.data.DataLoader(ds, batch_sampler=bs, collate_fn=collate,
-                                                          num_workers=a.num_workers, worker_init_fn=worker_init), items)
+                                                          num_workers=min(2, a.num_workers),
+                                                          worker_init_fn=worker_init), items)
 
     model = ZipformerCTC(len(tok), a.config).to(device)
     model_avg = copy.deepcopy(model).to("cpu", torch.float64)
