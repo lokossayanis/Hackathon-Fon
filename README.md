@@ -88,6 +88,19 @@ Les prédictions à évaluer : CSV `id, transcription`, texte **brut tonalisé**
 est `val_mix` (68 % général + 32 % Bible, comme le test). Chaque expérience est loggée dans
 [`experiments/results.csv`](experiments/README.md).
 
+## Décodage avec LM (#10)
+
+LM n-gram de mots (Kneser-Ney modifié, ARPA, en Python pur : `src/fongbe_asr/ngram_lm.py`) + beam search pyctcdecode
+sur les log-probabilités CTC enregistrées par `notebooks/kaggle_logits/` :
+
+```bash
+pip install kenlm pyctcdecode && pip install "numpy>=2"     # pyctcdecode demande numpy<2 mais marche avec numpy 2
+PYTHONPATH=src python scripts/build_lm.py --order 4 --out models/lm/train4.arpa              # mesure sur la val
+PYTHONPATH=src python scripts/build_lm.py --order 4 --with-val --out models/lm/full4.arpa    # LM final pour le test
+PYTHONPATH=src python scripts/decode_lm.py --logprobs val_logprobs.npz --vocab fongbe_vocab.json \
+    --lm models/lm/train4.arpa --alpha 0.7 --beta 2 --beam 64 --output preds.csv [--grid]
+```
+
 ## Commandes utiles
 
 ```bash
