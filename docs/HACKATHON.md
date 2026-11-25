@@ -53,16 +53,14 @@ Prix : 2 500 $ / 1 500 $ / 1 000 $ + 5 000 points Zindi. Durée : 2 à 3 semaine
 un autre score composite (0,7 × TSER + 0,3 × TER) qui ne sert qu'au diagnostic. Notre implémentation locale calcule les
 deux variantes : `PYTHONPATH=src python -m fongbe_asr.metric --reference ref.csv --submission hyp.csv`.
 
-**Échelle du leaderboard (constatée le 24/11)** : ce n'est pas un pourcentage. Un fichier vide obtient **26,60** et notre
-baseline (16,5 % de WER local) **4,286**. Le score se comporte comme un **nombre moyen d'erreurs syllabiques par extrait**
-(probablement pondéré par √n) : score ≈ 26,6 × WER. Plus bas = mieux. Conséquence : les extraits longs pèsent plus que
-dans un WER normalisé par extrait. Repères : baseline officielle ≈ 5,8 ; objectif 6 % ≈ 1,6.
+**Métrique du leaderboard (changée le 25/11 par les organisateurs)** : WER pondéré **normalisé par la longueur**. La
+distance d'édition de chaque extrait est divisée par son nombre de syllabes de référence, puis pondérée par √n. Parfait =
+0, tout vide = 1, peut dépasser 1 (syllabes ajoutées). Plus bas = mieux. C'est exactement notre `weighted_wer` local
+(val_mix 9,8 % → Zindi 0,0895). Avant le 25/11, la distance n'était pas normalisée (vide = 26,6) : les anciens scores du
+tableau `experiments/results.csv` (4,29 ; 3,40 ; 2,68) sont sur cette ancienne échelle. Fichiers en **UTF-8** obligatoire.
 
-**Leaderboard public au 25/11** : environ 40 équipes sont entre 0,07 et 0,45, puis il y a un trou, puis le reste à partir
-de 1,87 (nous : 2,68, 81ᵉ). 0,07 correspond à environ 0,3 % d'erreurs de syllabes, tons compris, sur des voix jamais
-vues : ce n'est pas crédible pour un système conforme. C'est très probablement l'usage du corpus public ci-dessous (voir
-Règles clés). Nos vrais concurrents sont le groupe à partir de 1,87 (meilleur : 1,875, soit ≈ 7 % de WER). Question posée
-aux organisateurs sur le forum.
+**Leaderboard public au 25/11 (nouvelle métrique)** : 1ᵉʳ 0,062, environ 50 équipes entre 0,062 et 0,087, nous 0,0895
+(59ᵉ). Très serré : chaque dixième de point compte.
 
 **La soumission doit être syllabifiée** : `python official/syllabify.py transcriptions.csv submission.csv`.
 
@@ -91,7 +89,7 @@ L'entraînement est libre (GPU autorisés).
 - Modèles pré-entraînés : ouverts à tous, déclarés, comptés dans la taille, **licence autorisant l'usage commercial**
   (exclut par ex. MMS de Meta, CC-BY-NC).
 - Texte biblique : **uniquement** celui de `Train_religious.csv`. Aucune autre donnée du corpus J'aime Ma Langue.
-- ⛔ **Corpus public `JaimeMaLangue/JML-fon-speech-v1` (Hugging Face, publié le 19/11/2026) : INTERDIT.** C'est un autre
+- ⛔ **Corpus public `JaimeMaLangue/JML-fon-speech-v1` (Hugging Face, publié le 19/11/2026) : interdit par le règlement.** C'est un autre
   extrait du corpus J'aime Ma Langue (mêmes codes de voix `JML_S…`), avec des transcriptions tonales validées. Ne pas le
   télécharger, ne pas s'en servir pour entraîner, régler, filtrer ou décoder, même indirectement (LM, pseudo-labels,
   recherche de doublons). Sa licence (CC-BY-SA) n'y change rien : c'est le règlement du concours qui s'applique, et les
