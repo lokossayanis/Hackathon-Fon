@@ -4,6 +4,7 @@ pandas>=2.1
 pytest>=8
 numpy>=1.26
 soundfile>=0.12
+kaldi-native-fbank>=1.20   # fbank de l'élève Zipformer (#15), en NumPy : entraînement et inférence CPU
 
 # Ajoutés au fil des décisions d'équipe (modèle, décodeur, export) :
 # torch, transformers, onnxruntime, pyctcdecode, kenlm, ...
