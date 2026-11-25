@@ -1,0 +1,390 @@
+"""Entraîne l'élève Zipformer-CTC (#15) sur les manifestes, sur un GPU local.
+
+    PYTHONPATH=src python scripts/train_student.py --exp runs/student-small            # entraînement complet
+    PYTHONPATH=src python scripts/train_student.py --exp runs/smoke --max-train-utts 2000 --epochs 1 --limit-val 200
+    PYTHONPATH=src python scripts/train_student.py --exp runs/student-small --resume    # reprend au dernier epoch
+
+Recette d'icefall (zipformer, CTC seul) : ScaledAdam + Eden, SpecAugment, perturbation de vitesse 0,9/1,1, moyenne
+glissante des poids (`model_avg`), bf16. Features fbank 80 calculées à la volée par les workers (kaldi-native-fbank).
+
+À chaque epoch : décodage glouton de val_general / val_bible avec le modèle courant et le modèle moyenné, WER syllabique
+pondéré (métrique Zindi reproduite) et val_mix ; prédictions écrites en `id, transcription` pour scripts/evaluate.py.
+
+Sorties dans --exp : tokens.txt, config.json, train.log, metrics.jsonl, epoch-N.pt (reprise), best.pt (meilleur
+val_mix, poids seuls), preds-epoch-N-{cur,avg}.csv.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import logging
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+import torch.nn.functional as F
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "official"))
+from fongbe_asr.data import read_manifest  # noqa: E402
+from fongbe_asr.metric import score  # noqa: E402
+from fongbe_asr.student import (  # noqa: E402
+    CONFIGS, CharTokenizer, ZipformerCTC, count_parameters, ctc_frames_needed, fbank, greedy_decode,
+    num_output_frames)
+from fongbe_asr.zipformer.optim import Eden, ScaledAdam  # noqa: E402
+from syllabify import syllabify  # noqa: E402
+
+LOG_EPS = math.log(1e-10)          # valeur de padding des features (comme lhotse)
+MIX = {"val_general": 6382 / 9407, "val_bible": 3025 / 9407}
+SPEEDS = (0.9, 1.0, 1.1)
+
+
+# ---------------------------------------------------------------- données
+class UtteranceSet(torch.utils.data.Dataset):
+    """Un item = (features (T, 80), ids). Lecture + perturbation de vitesse + fbank, dans le worker."""
+
+    def __init__(self, items: list[dict], data_dir: Path, speed_perturb: bool):
+        self.items, self.data_dir, self.speed_perturb = items, data_dir, speed_perturb
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        u = self.items[i]
+        wav, sr = sf.read(self.data_dir / u["audio_path"], dtype="float32")
+        if wav.ndim > 1:
+            wav = wav.mean(axis=1)
+        if self.speed_perturb:
+            speed = random.choice(SPEEDS)
+            if speed != 1.0:
+                import torchaudio.functional as AF
+
+                wav = AF.resample(torch.from_numpy(wav), int(sr * speed), sr).numpy()
+        return torch.from_numpy(fbank(wav)), u.get("ids", []), i
+
+
+def collate(batch):
+    feats = [b[0] for b in batch]
+    lens = torch.tensor([f.size(0) for f in feats])
+    x = torch.full((len(feats), int(lens.max()), feats[0].size(1)), LOG_EPS)
+    for k, f in enumerate(feats):
+        x[k, : f.size(0)] = f
+    ids = [b[1] for b in batch]
+    return {"x": x, "x_lens": lens, "targets": torch.tensor(sum(ids, []), dtype=torch.long),
+            "target_lens": torch.tensor([len(t) for t in ids]), "index": [b[2] for b in batch]}
+
+
+class DurationBatchSampler(torch.utils.data.Sampler):
+    """Lots de durée « paddée » ≤ max_duration : on mélange, on trie par pools, on remplit, on mélange les lots."""
+
+    def __init__(self, durations: list[float], max_duration: float, shuffle: bool, seed: int, pool: int = 4000):
+        self.durations, self.max_duration, self.shuffle, self.seed, self.pool = durations, max_duration, shuffle, \
+            seed, pool
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int):
+        self.epoch = epoch
+
+    def _batches(self):
+        rng = random.Random(self.seed + self.epoch)
+        idx = list(range(len(self.durations)))
+        if self.shuffle:
+            rng.shuffle(idx)
+        else:
+            idx.sort(key=lambda i: self.durations[i])
+        batches = []
+        for start in range(0, len(idx), self.pool if self.shuffle else len(idx)):
+            pool = sorted(idx[start:start + (self.pool if self.shuffle else len(idx))], key=lambda i: self.durations[i])
+            cur, longest = [], 0.0
+            for i in pool:
+                d = self.durations[i]
+                if cur and max(longest, d) * (len(cur) + 1) > self.max_duration:
+                    batches.append(cur)
+                    cur, longest = [], 0.0
+                cur.append(i)
+                longest = max(longest, d)
+            if cur:
+                batches.append(cur)
+        if self.shuffle:
+            rng.shuffle(batches)
+        return batches
+
+    def __iter__(self):
+        return iter(self._batches())
+
+    def __len__(self):
+        return len(self._batches())
+
+
+def load_items(manifest: Path, tok: CharTokenizer | None, limit: int = 0, seed: int = 0) -> list[dict]:
+    items = read_manifest(manifest)
+    if limit and len(items) > limit:
+        items = random.Random(seed).sample(items, limit)
+    if tok is not None:
+        for u in items:
+            u["ids"] = tok.encode(u["text"])
+    return items
+
+
+def keep_for_training(u: dict) -> bool:
+    """Exclut les cibles vides et celles qu'aucun alignement CTC ne peut couvrir (même accéléré à 1,1)."""
+    if not u["ids"]:
+        return False
+    frames = num_output_frames(int(u["duration"] * 100 / max(SPEEDS)))
+    return ctc_frames_needed(u["ids"]) <= frames
+
+
+def worker_init(worker_id: int):
+    torch.set_num_threads(1)
+    seed = torch.initial_seed() % 2 ** 32
+    random.seed(seed)
+    np.random.seed(seed)
+
+
+# ---------------------------------------------------------------- augmentation
+def spec_augment(x: torch.Tensor, lens: torch.Tensor, gen: torch.Generator) -> torch.Tensor:
+    """SpecAugment de lhotse (sans time warp) : 2 masques de fréquence ≤ 27 bins, jusqu'à 10 masques de temps
+    ≤ 100 trames, au plus 15 % de l'extrait masqué en temps. x (N, T, F) sur GPU, modifié sur place."""
+    n, _, nf = x.shape
+    fill = x.mean()
+    for k in range(n):
+        t = int(lens[k])
+        for _ in range(2):
+            w = int(torch.randint(0, 28, (1,), generator=gen))
+            f0 = int(torch.randint(0, max(1, nf - w), (1,), generator=gen))
+            x[k, :t, f0:f0 + w] = fill
+        max_total = 0.15 * t
+        num = min(10, math.ceil(max_total / 100))
+        max_w = int(min(100, max_total // max(num, 1)))
+        for _ in range(num):
+            if max_w < 1:
+                break
+            w = int(torch.randint(0, max_w + 1, (1,), generator=gen))
+            t0 = int(torch.randint(0, max(1, t - w), (1,), generator=gen))
+            x[k, t0:t0 + w] = fill
+    return x
+
+
+# ---------------------------------------------------------------- outils icefall
+def set_batch_count(model: torch.nn.Module, batch_count: float) -> None:
+    """Les modules de scaling.py (dropout planifié, balancers…) suivent l'avancement via `batch_count`."""
+    for name, module in model.named_modules():
+        if hasattr(module, "batch_count"):
+            module.batch_count = batch_count
+        if hasattr(module, "name"):
+            module.name = name
+
+
+def parameter_groups(model: torch.nn.Module, lr: float) -> list[dict]:
+    """Équivalent de icefall.utils.get_parameter_groups_with_lrs(include_names=True), sans lr_scale par module."""
+    return [{"named_params": list(model.named_parameters()), "lr": lr}]
+
+
+@torch.no_grad()
+def update_average(model_avg: torch.nn.Module, model: torch.nn.Module, weight_cur: float) -> None:
+    """model_avg ← (1 − w) · model_avg + w · model, sur les paramètres et buffers flottants (float64, CPU)."""
+    cur = model.state_dict()
+    for k, v in model_avg.state_dict().items():
+        if v.is_floating_point():
+            v.mul_(1 - weight_cur).add_(cur[k].detach().to(v.device, v.dtype), alpha=weight_cur)
+
+
+# ---------------------------------------------------------------- évaluation
+@torch.no_grad()
+def transcribe(model, loader, tok: CharTokenizer, items: list[dict], device) -> dict[str, str]:
+    model.eval()
+    out = {}
+    for batch in loader:
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            lp, lens = model(batch["x"].to(device), batch["x_lens"].to(device))
+        for i, ids in zip(batch["index"], greedy_decode(lp.float(), lens)):
+            out[items[i]["id"]] = tok.decode(ids)
+    return out
+
+
+def evaluate(model, val_loaders, tok, device, exp: Path, tag: str) -> dict:
+    report, preds_all = {}, {}
+    for split, (loader, items) in val_loaders.items():
+        preds = transcribe(model, loader, tok, items, device)
+        preds_all.update(preds)
+        res = score([(syllabify(u["text"]), syllabify(preds.get(u["id"], ""))) for u in items])
+        report[split] = {"weighted_wer": res["weighted_wer"], "corpus_wer": res["corpus_wer"]}
+    report["val_mix"] = sum(MIX[s] * report[s]["weighted_wer"] for s in MIX if s in report)
+    with (exp / f"preds-{tag}.csv").open("w", encoding="utf-8") as f:
+        f.write("id,transcription\n")
+        for k, v in preds_all.items():
+            f.write(f"{k},{v}\n")
+    return report
+
+
+# ---------------------------------------------------------------- entraînement
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", type=Path, default=ROOT / "data")
+    ap.add_argument("--manifests", type=Path, default=None, help="défaut : <data>/manifests")
+    ap.add_argument("--train-splits", nargs="+", default=["train"])
+    ap.add_argument("--exp", type=Path, required=True)
+    ap.add_argument("--config", choices=sorted(CONFIGS), default="small")
+    ap.add_argument("--epochs", type=int, default=40)
+    ap.add_argument("--max-duration", type=float, default=300.0, help="secondes d'audio (paddé) par lot")
+    ap.add_argument("--base-lr", type=float, default=0.045)
+    ap.add_argument("--lr-batches", type=float, default=7500)
+    ap.add_argument("--lr-epochs", type=float, default=3.5)
+    ap.add_argument("--ref-duration", type=float, default=600.0)
+    ap.add_argument("--avg-period", type=int, default=200)
+    ap.add_argument("--no-speed-perturb", action="store_true")
+    ap.add_argument("--no-spec-augment", action="store_true")
+    ap.add_argument("--num-workers", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--max-train-utts", type=int, default=0, help="sous-échantillon (tests rapides)")
+    ap.add_argument("--limit-val", type=int, default=0, help="extraits de validation par split (tests rapides)")
+    ap.add_argument("--max-batches", type=int, default=0, help="arrête l'epoch après N lots (tests rapides)")
+    ap.add_argument("--log-every", type=int, default=50)
+    ap.add_argument("--resume", action="store_true", help="reprend au dernier epoch-N.pt de --exp")
+    a = ap.parse_args()
+
+    manifests = a.manifests or a.data / "manifests"
+    a.exp.mkdir(parents=True, exist_ok=True)
+    # racine en WARNING : masque les diagnostics INFO d'icefall (Whitening, ScheduledFloat, Clipping…)
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s",
+                        handlers=[logging.FileHandler(a.exp / "train.log"), logging.StreamHandler()])
+    log = logging.getLogger("train")
+    log.setLevel(logging.INFO)
+    random.seed(a.seed)
+    np.random.seed(a.seed)
+    torch.manual_seed(a.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    # tokens : construits sur le train une fois, puis relus (même vocabulaire à la reprise et à l'export)
+    tok_path = a.exp / "tokens.txt"
+    train_items = sum((load_items(manifests / f"{s}.jsonl", None, a.max_train_utts, a.seed) for s in a.train_splits),
+                      [])
+    if tok_path.exists():
+        tok = CharTokenizer.load(tok_path)
+    else:
+        tok = CharTokenizer.build([u["text"] for u in read_manifest(manifests / "train.jsonl")])
+        tok.save(tok_path)
+    for u in train_items:
+        u["ids"] = tok.encode(u["text"])
+    n0 = len(train_items)
+    train_items = [u for u in train_items if keep_for_training(u)]
+    log.info(f"train : {len(train_items)} extraits ({n0 - len(train_items)} exclus), "
+             f"{sum(u['duration'] for u in train_items) / 3600:.1f} h, vocabulaire {len(tok)}")
+
+    train_set = UtteranceSet(train_items, a.data, speed_perturb=not a.no_speed_perturb)
+    sampler = DurationBatchSampler([u["duration"] for u in train_items], a.max_duration, shuffle=True, seed=a.seed)
+    train_loader = torch.utils.data.DataLoader(
+        train_set, batch_sampler=sampler, collate_fn=collate, num_workers=a.num_workers, worker_init_fn=worker_init,
+        persistent_workers=a.num_workers > 0, prefetch_factor=4 if a.num_workers else None, pin_memory=True)
+    val_loaders = {}
+    for split in ("val_general", "val_bible"):
+        items = load_items(manifests / f"{split}.jsonl", None, a.limit_val, a.seed)
+        ds = UtteranceSet(items, a.data, speed_perturb=False)
+        bs = DurationBatchSampler([u["duration"] for u in items], a.max_duration * 2, shuffle=False, seed=0)
+        val_loaders[split] = (torch.utils.data.DataLoader(ds, batch_sampler=bs, collate_fn=collate,
+                                                          num_workers=a.num_workers, worker_init_fn=worker_init), items)
+
+    model = ZipformerCTC(len(tok), a.config).to(device)
+    model_avg = copy.deepcopy(model).to("cpu", torch.float64)
+    (a.exp / "config.json").write_text(json.dumps({"config": a.config, "encoder": model.config, "vocab_size": len(tok),
+                                                   "args": {k: str(v) for k, v in vars(a).items()}}, indent=1))
+    log.info(f"modèle {a.config} : {count_parameters(model) / 1e6:.1f} M paramètres, device {device}")
+
+    optimizer = ScaledAdam(parameter_groups(model, a.base_lr), lr=a.base_lr, clipping_scale=2.0)
+    scheduler = Eden(optimizer, a.lr_batches, a.lr_epochs, warmup_start=0.1)
+
+    start_epoch, batch_idx, best = 1, 0, math.inf
+    if a.resume:
+        ckpts = sorted(a.exp.glob("epoch-*.pt"), key=lambda p: int(p.stem.split("-")[1]))
+        if ckpts:
+            ck = torch.load(ckpts[-1], map_location="cpu", weights_only=False)
+            model.load_state_dict(ck["model"])
+            model_avg.load_state_dict(ck["model_avg"])
+            optimizer.load_state_dict(ck["optimizer"])
+            scheduler.load_state_dict(ck["scheduler"])
+            start_epoch, batch_idx, best = ck["epoch"] + 1, ck["batch_idx"], ck.get("best", math.inf)
+            log.info(f"reprise depuis {ckpts[-1].name} (batch {batch_idx})")
+
+    gen = torch.Generator().manual_seed(a.seed)
+    for epoch in range(start_epoch, a.epochs + 1):
+        sampler.set_epoch(epoch)
+        scheduler.step_epoch(epoch - 1)
+        model.train()
+        t0, tot_loss, tot_frames, tot_audio = time.time(), 0.0, 0, 0.0
+        for k, batch in enumerate(train_loader):
+            if a.max_batches and k >= a.max_batches:
+                break
+            batch_idx += 1
+            if batch_idx % 10 == 1:
+                set_batch_count(model, batch_idx * a.max_duration / a.ref_duration)
+            x, x_lens = batch["x"].to(device, non_blocking=True), batch["x_lens"].to(device)
+            if not a.no_spec_augment:
+                x = spec_augment(x, x_lens, gen)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                lp, out_lens = model(x, x_lens)
+            loss = F.ctc_loss(lp.float().permute(1, 0, 2), batch["targets"], out_lens.cpu(), batch["target_lens"],
+                              blank=tok.blank_id, reduction="sum", zero_infinity=True)
+            if not torch.isfinite(loss):
+                log.warning(f"perte non finie au lot {batch_idx}, ignoré")
+                optimizer.zero_grad(set_to_none=True)
+                continue
+            loss.backward()
+            scheduler.step_batch(batch_idx)
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+
+            frames = int(out_lens.sum())
+            tot_loss += float(loss)
+            tot_frames += frames
+            tot_audio += float(x_lens.sum()) / 100
+            if batch_idx % a.avg_period == 0:
+                update_average(model_avg, model, a.avg_period / batch_idx)
+            if batch_idx % a.log_every == 0:
+                el = time.time() - t0
+                mem = torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else 0
+                log.info(f"epoch {epoch} lot {k + 1}/{len(sampler)} (global {batch_idx}) "
+                         f"perte/trame {tot_loss / max(tot_frames, 1):.4f} lr {scheduler.get_last_lr()[0]:.2e} "
+                         f"{tot_audio / el:.0f} s d'audio/s, mémoire GPU max {mem:.2f} Go")
+
+        el = time.time() - t0
+        log.info(f"fin epoch {epoch} : {el / 60:.1f} min, perte/trame {tot_loss / max(tot_frames, 1):.4f}")
+
+        avg_eval = copy.deepcopy(model_avg).to(device, torch.float32)
+        metrics = {"epoch": epoch, "batch_idx": batch_idx, "minutes": round(el / 60, 1),
+                   "train_loss_per_frame": tot_loss / max(tot_frames, 1)}
+        for tag, m in (("cur", model), ("avg", avg_eval)):
+            r = evaluate(m, val_loaders, tok, device, a.exp, f"epoch-{epoch}-{tag}")
+            metrics[tag] = r
+            log.info(f"  [{tag}] val_general {r['val_general']['weighted_wer']:.4f}  "
+                     f"val_bible {r['val_bible']['weighted_wer']:.4f}  val_mix {r['val_mix']:.4f}")
+        with (a.exp / "metrics.jsonl").open("a") as f:
+            f.write(json.dumps(metrics) + "\n")
+
+        tag, r = min((("cur", metrics["cur"]), ("avg", metrics["avg"])), key=lambda t: t[1]["val_mix"])
+        if r["val_mix"] < best:
+            best = r["val_mix"]
+            weights = (model if tag == "cur" else avg_eval).state_dict()
+            torch.save({"model": weights, "config": a.config, "encoder": model.config, "epoch": epoch, "source": tag,
+                        "val": r}, a.exp / "best.pt")
+            log.info(f"  nouveau meilleur val_mix {best:.4f} ({tag}, epoch {epoch}) → best.pt")
+        del avg_eval
+        torch.save({"model": model.state_dict(), "model_avg": model_avg.state_dict(),
+                    "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "epoch": epoch,
+                    "batch_idx": batch_idx, "best": best}, a.exp / f"epoch-{epoch}.pt")
+        for old in a.exp.glob("epoch-*.pt"):          # on ne garde que les 2 derniers points de reprise
+            if int(old.stem.split("-")[1]) < epoch - 1:
+                old.unlink()
+        model.train()
+    log.info(f"terminé, meilleur val_mix {best:.4f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
