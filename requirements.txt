@@ -5,6 +5,8 @@ pytest>=8
 numpy>=1.26
 soundfile>=0.12
 kaldi-native-fbank>=1.20   # fbank de l'élève Zipformer (#15), en NumPy : entraînement et inférence CPU
+onnxruntime>=1.20         # inférence CPU de l'élève exporté (scripts/infer_student.py)
+onnx>=1.17                 # export + quantification int8 (scripts/export_student_onnx.py)
 
 # Ajoutés au fil des décisions d'équipe (modèle, décodeur, export) :
 # torch, transformers, onnxruntime, pyctcdecode, kenlm, ...

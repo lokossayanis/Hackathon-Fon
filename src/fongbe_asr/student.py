@@ -19,6 +19,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from .features import NUM_MEL, SAMPLE_RATE, fbank  # noqa: F401  (réexportés)
 from .units import get_scheme
 
 warnings.filterwarnings("ignore", message=r".*torch\.cuda\.amp\.custom_(fwd|bwd).*", category=FutureWarning)
@@ -27,8 +28,6 @@ from .zipformer.scaling import ScheduledFloat  # noqa: E402
 from .zipformer.subsampling import Conv2dSubsampling  # noqa: E402
 from .zipformer.zipformer import Zipformer2  # noqa: E402
 
-SAMPLE_RATE = 16_000
-NUM_MEL = 80
 BLANK = "<blk>"
 
 # Configurations d'icefall (egs/librispeech/ASR/zipformer/RESULTS.md) : small ≈ 22 M, medium ≈ 65 M paramètres
@@ -43,38 +42,7 @@ CONFIGS = {
 }
 
 
-# ---------------------------------------------------------------- features
-def _fbank_options():
-    import kaldi_native_fbank as knf
-
-    o = knf.FbankOptions()
-    o.frame_opts.samp_freq = SAMPLE_RATE
-    o.frame_opts.dither = 0.0
-    o.frame_opts.snip_edges = False
-    o.mel_opts.num_bins = NUM_MEL
-    o.mel_opts.high_freq = -400
-    return o
-
-
-_OPTS = None
-
-
-def fbank(wav: np.ndarray) -> np.ndarray:
-    """wav float32 mono 16 kHz dans [-1, 1] → (T, 80) float32, 100 trames/s."""
-    global _OPTS
-    import kaldi_native_fbank as knf
-
-    if _OPTS is None:
-        _OPTS = _fbank_options()
-    fb = knf.OnlineFbank(_OPTS)
-    fb.accept_waveform(SAMPLE_RATE, (np.asarray(wav, dtype=np.float32) * 32768.0).tolist())
-    fb.input_finished()
-    n = fb.num_frames_ready
-    if n == 0:
-        return np.zeros((0, NUM_MEL), dtype=np.float32)
-    return np.stack([fb.get_frame(i) for i in range(n)]).astype(np.float32)
-
-
+# ---------------------------------------------------------------- features (fbank : voir features.py)
 def num_output_frames(num_feature_frames: int | torch.Tensor):
     """Nombre de trames en sortie du modèle (25/s) pour T trames de features (100/s)."""
     return (((num_feature_frames - 7) // 2) + 1) // 2
