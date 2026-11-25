@@ -16,7 +16,10 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                   de nos symboles puis on renormalise ; sert à tester un modèle non fine-tuné)
   token_alias     optionnel : {"symbole de vocab": "symbole du modèle"}, ex. {"<blank>": "<s>"}
   max_chunk_s     découpage des extraits plus longs, au silence le plus proche de la limite
-  decoder         {"type": "greedy" | "pyctcdecode", "lm": "lm.bin", "alpha", "beta", "beam"}
+  decoder         {"type": "greedy" | "pyctcdecode", "lm": "lm.bin" | {"general": {...}, "bible": {...}},
+                   "alpha", "beta", "beam"}
+  router          optionnel : {"weights": "router.json"} — détecteur du lecteur biblique (#16) ; les extraits
+                  détectés sont décodés avec le LM "bible" (alpha / beta propres), les autres avec "general"
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
@@ -35,6 +38,7 @@ import numpy as np
 import onnxruntime as ort
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
 SR = 16000
 
 
@@ -64,8 +68,8 @@ def split_on_silence(x, max_s, search_s=3.0, frame_s=0.02):
 
 
 def frontend(x, kind):
-    if kind == "raw":
-        return (x - x.mean()) / np.sqrt(x.var() + 1e-7)
+    if kind == "raw":                       # = OmniASRFeatureExtractor : variance biaisée, eps 1e-5 sous la racine
+        return (x - x.mean()) / np.sqrt(x.var() + 1e-5)
     if kind == "raw_unnorm":
         return x
     raise ValueError(f"frontend inconnu : {kind}")
@@ -171,25 +175,34 @@ def main():
     cfg, base = json.loads(cfg_path.read_text(encoding="utf-8")), cfg_path.parent
     model = Acoustic(cfg, base)
     decoder = make_decoder(model.vocab, cfg.get("decoder", {}), base)
+    router = None
+    if cfg.get("router"):
+        from fongbe_asr.router import Router
+        router = Router.load(base / cfg["router"]["weights"])
     max_chunk = float(cfg.get("max_chunk_s", 25.0))
     dump = Path(a.dump_logits) if a.dump_logits else None
     if dump:
         dump.mkdir(parents=True, exist_ok=True)
         (dump / "vocab.json").write_text(json.dumps(model.vocab, ensure_ascii=False), encoding="utf-8")
-
     with open(a.csv, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "decode_s": 0.0, "audio_s": 0.0, "chunks": 0}
-    out, root = [], Path(a.root)
+    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "route_s": 0.0, "decode_s": 0.0, "audio_s": 0.0,
+          "chunks": 0, "routed_bible": 0}
+    out, routes, root = [], [], Path(a.root)
     for r in rows:
         x = read_wav(root / r["audio_path"])
         st["audio_s"] += len(x) / SR
         t0 = time.perf_counter()
         lps = [model(p) for p in split_on_silence(x, max_chunk) if len(p) >= SR // 20]
         lp = np.concatenate(lps) if lps else np.zeros((1, len(model.vocab)), np.float32)
+        tr = time.perf_counter()
+        route = router(x) if router else "general"
+        st["routed_bible"] += route == "bible"
+        routes.append((r["id"], route))
         t1 = time.perf_counter()
-        text = " ".join(decoder(lp).split())
-        st["acoustic_s"] += t1 - t0
+        st["route_s"] += t1 - tr
+        text = " ".join(decoder(lp, route).split())
+        st["acoustic_s"] += tr - t0
         st["decode_s"] += time.perf_counter() - t1
         st["chunks"] += len(lps)
         if dump:
@@ -206,9 +219,12 @@ def main():
         else:
             w.writerow(["id", "transcription"])
             w.writerows(out)
+    if dump:
+        with open(dump / "routes.csv", "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f); w.writerow(["id", "route"]); w.writerows(routes)
     st["total_s"] = time.perf_counter() - t_start
     if st["audio_s"]:
-        for k in ("acoustic", "decode", "total"):
+        for k in ("acoustic", "route", "decode", "total"):
             st[f"{k}_rtf"] = st[f"{k}_s"] / st["audio_s"]
     st = {k: round(v, 4) if isinstance(v, float) else v for k, v in st.items()}
     print(json.dumps(st), file=sys.stderr)

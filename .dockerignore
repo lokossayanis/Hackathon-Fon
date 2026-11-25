@@ -1,0 +1,11 @@
+# Seuls infer.py, official/syllabify.py, src/fongbe_asr/{__init__,router}.py et system/ entrent dans l'image
+data/
+models/
+runs/
+.venv/
+.git/
+notebooks/
+research_notes/
+reports/
+experiments/
+**/__pycache__/

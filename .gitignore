@@ -42,3 +42,4 @@ venv/
 
 # --- Poids téléchargés / exportés pour les benchs ---
 models/
+system/
