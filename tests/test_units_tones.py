@@ -52,9 +52,29 @@ def test_encodings():
 
 def test_decode_is_robust_to_ctc_garbage():
     bt = get_scheme("base_tone")
-    assert syllabify(bt.decode(["1", "nɔ", "1", "1", "|", "|", "3"])) == "nɔ1"
+    assert syllabify(bt.decode(["1", "nɔ", "1", "|", "|", "3"])) == "nɔ1"   # tons orphelins ignorés
     assert get_scheme("syllable").decode(["|", "|"]) == ""
     assert get_scheme("char").decode(["́", "a", "|"]) in ("a", "́a")
+
+
+def test_roundtrip_doubled_tone_marks():
+    # cas réels (141 références, surtout l'incertain) : une marque de ton doublée, que la métrique compte
+    # mots tirés des CSV (écrits en \u pour garder la marque doublée telle quelle)
+    doubled = ["p\u025b\u0301p\u025b\u0301p\u025b\u0301\u0301.", "m\u0254\u030clik\u00fa\u0301n",
+               "ny\u01d4\u030cnu", "kokl\u00f3\u0301j\u00f3n\u0254"]
+    for t in doubled:
+        assert "11" in syllabify(t) or "33" in syllabify(t), t
+        for name, s in SCHEMES.items():
+            assert syllabify(s.decode(s.encode(t))) == syllabify(t), (name, t, s.encode(t))
+
+
+def test_implausible_rate():
+    from fongbe_asr.units import implausible, vocab_stats
+
+    assert not implausible("Un nɔ́ ɖu nǔ", 1.0)
+    assert implausible("bó ɖidó tɔ́ tɔn gɔ́n. Jakɔ́bu se ɖɔ vǐ tɔn Jozɛ́fu ɔ́ jǎwe gbɔn", 0.58)
+    st = vocab_stats(get_scheme("char"), [("Un nɔ́ ɖu nǔ", 1.0), ("Un nɔ́ ɖu nǔ " * 20, 0.5)], [])
+    assert st["implausible_utts"] == 1 and st["max_tokens_per_s"] < 30
 
 
 def test_render_and_desyllabify():

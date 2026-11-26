@@ -24,6 +24,7 @@ from syllabify import syllabify, tonal_target  # noqa: E402
 
 SOURCES = {"reliable": "Train_reliable.csv", "uncertain": "Train_uncertain.csv", "religious": "Train_religious.csv"}
 SAMPLE_RATE = 16_000
+DEFAULT_VAL_BOOK = "JDG"  # livre biblique retiré du train pour val_bible
 
 
 @dataclass
@@ -77,7 +78,7 @@ def check_wav(path: Path) -> str | None:
     return None
 
 
-def build_splits(data_dir: Path, val_book: str = "JDG", max_train_duration: float = 25.0) -> tuple[dict, dict]:
+def build_splits(data_dir: Path, val_book: str = DEFAULT_VAL_BOOK, max_train_duration: float = 25.0) -> tuple[dict, dict]:
     """Renvoie (splits, stats). Les extraits > max_train_duration sont exclus du train seulement."""
     reliable = load_source(data_dir, "reliable")
     religious = load_source(data_dir, "religious")

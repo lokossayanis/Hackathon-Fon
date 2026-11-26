@@ -150,7 +150,9 @@ class BaseToneScheme(Scheme):
             sylls: list[list[str]] = []
             for tok in w:
                 if tok in DIGIT_TONE:
-                    if sylls and DIGIT_TONE[tok] not in sylls[-1][1]:   # ton orphelin ou répété : ignoré
+                    # ton orphelin (sans syllabe avant) : ignoré. Ton répété : gardé, comme `char` et `syllable` ;
+                    # 141 références en ont un (`nyu33`, `klo11`, surtout dans l'incertain) et la métrique le compte.
+                    if sylls:
                         sylls[-1][1] = "".join(sorted(sylls[-1][1] + DIGIT_TONE[tok]))
                 else:
                     sylls.append([tok, ""])
@@ -173,20 +175,39 @@ def build_vocab(scheme: Scheme, texts: list[str]) -> collections.Counter:
     return vocab
 
 
+MAX_CHARS_PER_S = 30.0
+"""Au-delà, l'extrait est mal découpé ou sa transcription boucle (« yi yi yi… »). Le 99,9ᵉ centile du corpus est
+≈ 20 caractères/s ; 19 extraits sur 136 000 dépassent 30 (ex. `bib_013007` : 70 caractères en 0,58 s)."""
+
+
+def chars_per_s(text: str, duration: float) -> float:
+    """Débit en caractères NFD (tons compris), indépendant du schéma : sert à repérer les extraits invraisemblables."""
+    return len(tonal_target(text)) / duration if duration > 0 else float("inf")
+
+
+def implausible(text: str, duration: float, max_chars_per_s: float = MAX_CHARS_PER_S) -> bool:
+    return chars_per_s(text, duration) > max_chars_per_s
+
+
 def vocab_stats(scheme: Scheme, train: list[tuple[str, float]], evaluation: list[tuple[str, float]]) -> dict:
     """train / evaluation = [(texte, durée en s)]. Taille du vocabulaire, débit de tokens, couverture.
 
-    `max_tokens_per_s` compte aussi les blancs obligatoires du CTC entre deux tokens identiques : au-delà de
-    ~50 tokens/s (trame de 20 ms) ou ~25 (40 ms), l'alignement CTC devient impossible."""
+    `max_tokens_per_s` / `p99_tokens_per_s` comptent aussi les blancs obligatoires du CTC entre deux tokens
+    identiques : au-delà de ~50 tokens/s (trame de 20 ms) ou ~25 (40 ms), l'alignement CTC devient impossible.
+    Ils sont calculés sans les extraits invraisemblables (`implausible`), comptés à part dans `implausible_utts`."""
     vocab = build_vocab(scheme, [t for t, _ in train])
     n_tok = sum(vocab.values())
     dur = sum(d for _, d in train) or 1.0
-    worst = 0.0
+    rates, bad = [], 0
     for t, d in train:
+        if implausible(t, d):
+            bad += 1
+            continue
         toks = scheme.encode(t)
-        need = len(toks) + sum(a == b for a, b in zip(toks, toks[1:]))
-        if d > 0:
-            worst = max(worst, need / d)
+        rates.append((len(toks) + sum(a == b for a, b in zip(toks, toks[1:]))) / d)
+    rates.sort()
+    worst = rates[-1] if rates else 0.0
+    p99 = rates[min(len(rates) - 1, int(0.99 * len(rates)))] if rates else 0.0
     oov = oov_utts = ev_tok = 0
     for t, _ in evaluation:
         toks = scheme.encode(t)
@@ -201,6 +222,8 @@ def vocab_stats(scheme: Scheme, train: list[tuple[str, float]], evaluation: list
         "singletons": singletons,
         "tokens_per_s": n_tok / dur,
         "max_tokens_per_s": worst,
+        "p99_tokens_per_s": p99,
+        "implausible_utts": bad,
         "eval_oov_token_rate": oov / ev_tok if ev_tok else 0.0,
         "eval_utts_with_oov": oov_utts / len(evaluation) if evaluation else 0.0,
     }
