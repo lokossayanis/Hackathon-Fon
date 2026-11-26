@@ -5,11 +5,11 @@ Même inférence que la cellule `dump_logprobs` des notebooks : feature extracto
 log_softmax en fp32, trames valides via `_get_output_attention_mask`, audio à vitesse 1,0 et sans SpecAugment
 (`model.eval()`). Sortie au format lu par `fongbe_asr.distill.TeacherLogprobs` :
 
-    <out>/<split>.npz   une entrée par id, (T_prof ≈ 50 trames/s, 36) float16, colonnes dans l'ordre de vocab.json
+    <out>/<split>.npz   (ou <split>-000.npz, -001… au-delà de --shard-size extraits) une entrée par id, (T_prof ≈ 50 trames/s, 36) float16, colonnes dans l'ordre de vocab.json
     <out>/vocab.json    vocabulaire du professeur (copie de fongbe_vocab.json)
     <out>/report.json   extraits, trames, glouton sur la validation (contrôle : doit retrouver le notebook)
 
-    systemd-run --user --scope -p MemoryMax=5G -p MemorySwapMax=0 \\
+    systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 \\
         .venv/bin/python scripts/dump_teacher_logprobs.py --model <dossier model/> \\
         --out runs/teacher-aug/logprobs --splits val_general val_bible train
 """
@@ -69,7 +69,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--max-duration", type=float, default=200.0, help="secondes d'audio par lot (GPU 6 Go)")
     ap.add_argument("--max-batch", type=int, default=16)
-    ap.add_argument("--num-workers", type=int, default=2)
+    ap.add_argument("--num-workers", type=int, default=1)
+    ap.add_argument("--shard-size", type=int, default=8000, help="extraits par .npz (RAM ≈ 230 Mo pour 8000)")
     a = ap.parse_args()
 
     from transformers import AutoProcessor, OmniASRForCTC
@@ -100,7 +101,16 @@ def main() -> int:
         durations = np.array([u.get("duration") or sf.info(p).duration for u, p in zip(items, paths)])
         loader = torch.utils.data.DataLoader(AudioSet(paths), collate_fn=collate, num_workers=a.num_workers,
                                              batch_sampler=duration_batches(durations, a.max_duration, a.max_batch))
-        res, t0, done = {}, time.time(), 0.0
+        res, hyp, seen, frames, shard = {}, {}, set(), 0, 0
+        t0, done = time.time(), 0.0
+        multi = len(items) > a.shard_size
+
+        def flush():                       # morceaux de --shard-size extraits : la RAM ne garde pas tout le train
+            nonlocal res, shard
+            if res:
+                name = f"{split}-{shard:03d}.npz" if multi else f"{split}.npz"
+                np.savez(a.out / name, **res)
+                res, shard = {}, shard + 1
         with torch.inference_mode():
             for b, (idx, batch) in enumerate(loader):
                 batch = {k: v.to(device) for k, v in batch.items()}
@@ -109,26 +119,31 @@ def main() -> int:
                 lp = torch.log_softmax(logits.float(), -1)
                 mask = model._get_output_attention_mask(batch["padding_mask"], target_length=lp.shape[1])
                 for i, row, m in zip(idx, lp.cpu(), mask.cpu()):
-                    res[items[i]["id"]] = row[m].numpy().astype(np.float16)
+                    uid, v = items[i]["id"], row[m].numpy().astype(np.float16)
+                    res[uid] = v
+                    seen.add(uid)
+                    frames += len(v)
+                    if split in MIX:
+                        hyp[uid] = omni.greedy_decode(v.argmax(-1), vocab)
+                if len(res) >= a.shard_size:
+                    flush()
                 done += float(durations[idx].sum())
                 if b % 200 == 0:
                     el = time.time() - t0
-                    print(f"{split} {len(res)}/{len(items)}  {done / 3600:.1f}/{durations.sum() / 3600:.1f} h audio  "
+                    print(f"{split} {len(seen)}/{len(items)}  {done / 3600:.1f}/{durations.sum() / 3600:.1f} h audio  "
                           f"{el / 60:.1f} min  (×{done / max(el, 1e-6):.0f} temps réel)", flush=True)
-        missing = [u["id"] for u in items if u["id"] not in res]
+        flush()
+        missing = [u["id"] for u in items if u["id"] not in seen]
         if missing:
             sys.exit(f"{split} : {len(missing)} extraits sans log-probs, ex. {missing[:3]}")
-        frames = sum(len(v) for v in res.values())
-        info = {"utterances": len(res), "frames": frames, "frames_per_s": round(frames / durations.sum(), 2),
-                "minutes": round((time.time() - t0) / 60, 1)}
-        np.savez(a.out / f"{split}.npz", **{u["id"]: res[u["id"]] for u in items})
+        info = {"utterances": len(seen), "frames": frames, "frames_per_s": round(frames / durations.sum(), 2),
+                "shards": shard, "minutes": round((time.time() - t0) / 60, 1)}
         if split in MIX:                     # contrôle : glouton → WER syllabique pondéré (comme evaluate.py)
-            hyp = {k: omni.greedy_decode(torch.from_numpy(v.argmax(-1)), vocab) for k, v in res.items()}
             info["greedy_weighted_wer"] = round(score([(syllabify(u["text"]), syllabify(hyp[u["id"]]))
                                                        for u in items])["weighted_wer"], 4)
         report["splits"][split] = info
         print(split, json.dumps(info), flush=True)
-        del res
+        (a.out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
     if all("greedy_weighted_wer" in report["splits"].get(s, {}) for s in MIX):
         report["greedy_val_mix"] = round(sum(w * report["splits"][s]["greedy_weighted_wer"] for s, w in MIX.items()), 4)
