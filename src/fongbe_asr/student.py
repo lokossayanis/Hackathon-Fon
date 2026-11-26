@@ -3,7 +3,7 @@
 Briques partagées par l'entraînement (`scripts/train_student.py`) et, plus tard, l'export ONNX / l'inférence CPU :
   - `fbank()`        : 80 fbank Kaldi en NumPy (kaldi-native-fbank), identiques à l'entraînement et à l'inférence
   - `CharTokenizer`  : schéma `char` de `units.py` (NFD, chaque marque de ton est un token) + blank CTC
-  - `ZipformerCTC`   : encodeur Zipformer2 + Linear + log-softmax, sortie à 25 trames/s
+  - `ZipformerCTC`   : encodeur Zipformer2 + Linear + log-softmax, sortie à 25 trames/s (ou 50 : `output_rate`)
   - `greedy_decode()`: décodage CTC glouton
 
     from fongbe_asr.student import ZipformerCTC, CharTokenizer
@@ -43,9 +43,10 @@ CONFIGS = {
 
 
 # ---------------------------------------------------------------- features (fbank : voir features.py)
-def num_output_frames(num_feature_frames: int | torch.Tensor):
-    """Nombre de trames en sortie du modèle (25/s) pour T trames de features (100/s)."""
-    return (((num_feature_frames - 7) // 2) + 1) // 2
+def num_output_frames(num_feature_frames: int | torch.Tensor, output_rate: int = 25):
+    """Nombre de trames en sortie du modèle (25 ou 50/s) pour T trames de features (100/s)."""
+    embed = (num_feature_frames - 7) // 2                       # Conv2dSubsampling : 50 trames/s
+    return embed if output_rate == 50 else (embed + 1) // 2
 
 
 # ---------------------------------------------------------------- tokens
@@ -108,6 +109,10 @@ class ZipformerCTC(nn.Module):
         super().__init__()
         cfg = CONFIGS[config] if isinstance(config, str) else config
         self.config = dict(cfg)
+        # 25 trames/s (défaut d'icefall) ou 50 : on saute alors le dernier sous-échantillonnage ×2 de l'encodeur, pour
+        # suivre trame à trame un professeur à 50 trames/s (distillation, #15) ; le reste du réseau est inchangé.
+        self.output_rate = int(cfg.get("output_rate", 25))
+        assert self.output_rate in (25, 50), self.output_rate
         dims = _ints(cfg["encoder_dim"])
         self.encoder_embed = Conv2dSubsampling(
             in_channels=NUM_MEL, out_channels=dims[0], dropout=ScheduledFloat((0.0, 0.3), (20000.0, 0.1)))
@@ -130,13 +135,17 @@ class ZipformerCTC(nn.Module):
             chunk_size=(-1,),
             left_context_frames=(-1,),
         )
+        if self.output_rate == 50:
+            self.encoder.downsample_output = nn.Identity()
         self.ctc_output = nn.Sequential(nn.Dropout(p=0.1), nn.Linear(max(dims), vocab_size), nn.LogSoftmax(dim=-1))
 
     def forward(self, x: torch.Tensor, x_lens: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """x (N, T, 80), x_lens (N,) → log-probas (N, T', V) et longueurs (N,), T' ≈ T / 4."""
+        """x (N, T, 80), x_lens (N,) → log-probas (N, T', V) et longueurs (N,), T' ≈ T / 4 (ou T / 2 à 50 trames/s)."""
         x, x_lens = self.encoder_embed(x, x_lens)
         mask = make_pad_mask(x_lens, x.size(1))
         out, out_lens = self.encoder(x.permute(1, 0, 2), x_lens, mask)
+        if self.output_rate == 50:
+            out_lens = x_lens
         return self.ctc_output(out.permute(1, 0, 2)), out_lens
 
 

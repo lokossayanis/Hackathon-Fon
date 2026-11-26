@@ -81,3 +81,24 @@ def test_teacher_store_rejects_unknown_symbols(tmp_path):
     np.savez(tmp_path / "t.npz", u=np.zeros((1, 4), dtype=np.float16))
     with pytest.raises(ValueError):
         TeacherLogprobs(tmp_path, ["<blk>", "a", "|"])
+
+
+def test_shift_frames_aligns_equal_rate():
+    from fongbe_asr.distill import shift_frames
+    p = torch.rand(2, 10, 3)
+    out, valid = shift_frames(p, torch.tensor([10, 8]), torch.tensor([7, 5]), 7, offset=3)
+    assert torch.equal(out[0, :7], p[0, 3:10]) and bool(valid[0].all())
+    assert torch.equal(out[1, :5], p[1, 3:8]) and valid[1].tolist() == [True] * 5 + [False] * 2
+    out, valid = shift_frames(p, torch.tensor([10, 10]), torch.tensor([10, 10]), 10, offset=-2)
+    assert valid[0].tolist() == [False, False] + [True] * 8 and torch.equal(out[0, 2:], p[0, :8])
+
+
+def test_kd_loss_equal_rate_zero_when_shifted_copy():
+    lp = torch.log_softmax(torch.randn(1, 12, 4) * 3, -1)
+    teacher = torch.cat((torch.full((1, 2, 4), -30.0), lp, torch.full((1, 1, 4), -30.0)), dim=1)   # 15 trames
+    teacher[:, :2, 0] = 0.0
+    teacher[:, -1:, 0] = 0.0
+    loss, frames = kd_loss(lp, torch.tensor([12]), teacher, torch.tensor([15]), offset=2)
+    assert frames == 12 and abs(float(loss)) < 1e-4
+    loss_bad, _ = kd_loss(lp, torch.tensor([12]), teacher, torch.tensor([15]), offset=0)
+    assert float(loss_bad) > 1.0

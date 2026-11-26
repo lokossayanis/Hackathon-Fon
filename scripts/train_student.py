@@ -17,8 +17,12 @@ glissante des poids (`model_avg`), bf16. Features fbank 80 calculées à la vol�
 Distillation (#15) depuis les log-probs du professeur (`fongbe_asr.distill`) : perte = CTC + kd_weight × KL, sur les
 extraits couverts par le professeur, à vitesse 1 seulement par défaut. Affinage d'un élève déjà entraîné :
 
-    PYTHONPATH=src python scripts/train_student.py --exp runs/student-kd --init runs/student-small/averaged.pt \
-        --teacher <dossier train.npz + vocab.json> --kd-weight 0.5 --base-lr 0.01 --epochs 10
+    PYTHONPATH=src python scripts/train_student.py --exp runs/student-kd50 --init runs/student-small/averaged.pt \
+        --output-rate 50 --teacher <dossier *.npz + vocab.json> --kd-weight 0.5 --base-lr 0.01 --epochs 10
+
+Élève à 50 trames/s (`--output-rate 50`, dernier sous-échantillonnage de l'encodeur sauté, mêmes poids : val_mix 0.1268
+sans réentraînement contre 0.1265 à 25) : il suit le professeur trame à trame. À 25 trames/s, le professeur regroupé ne
+se décode plus qu'à 46,5 % de WER (tons et lettres doublées perdus) et la distillation dégrade l'élève (0.1265 → 0.1361).
 
 `--init` avance les planifications d'icefall (dropout, saut de couches) à leurs valeurs de fin d'entraînement.
 
@@ -169,11 +173,11 @@ def load_items(manifest: Path, tok: CharTokenizer | None, limit: int = 0, seed: 
     return items
 
 
-def keep_for_training(u: dict) -> bool:
+def keep_for_training(u: dict, output_rate: int = 25) -> bool:
     """Exclut les cibles vides et celles qu'aucun alignement CTC ne peut couvrir (même accéléré à 1,1)."""
     if not u["ids"]:
         return False
-    frames = num_output_frames(int(u["duration"] * 100 / max(SPEEDS)))
+    frames = num_output_frames(int(u["duration"] * 100 / max(SPEEDS)), output_rate)
     return ctc_frames_needed(u["ids"]) <= frames
 
 
@@ -291,6 +295,10 @@ def main() -> int:
                     help="avance des planifications d'icefall (dropout, saut de couches…) ; défaut 100000 avec --init "
                          "pour reprendre aux valeurs de fin d'entraînement, 0 sinon")
     ap.add_argument("--kd-weight", type=float, default=0.5, help="perte = CTC + kd_weight × KL(professeur ‖ élève)")
+    ap.add_argument("--output-rate", type=int, choices=(25, 50), default=25,
+                    help="trames/s en sortie ; 50 pour distiller trame à trame un professeur à 50 trames/s")
+    ap.add_argument("--kd-offset", type=int, default=6,
+                    help="élève à 50 trames/s : la trame i imite la trame i + offset du professeur (mesuré : ≈ 6)")
     ap.add_argument("--kd-all-speeds", action="store_true",
                     help="KL aussi sur les extraits à vitesse 0,9 / 1,1 (défaut : vitesse 1 seulement)")
     a = ap.parse_args()
@@ -319,7 +327,7 @@ def main() -> int:
     for u in train_items:
         u["ids"] = tok.encode(u["text"])
     n0 = len(train_items)
-    train_items = [u for u in train_items if keep_for_training(u)]
+    train_items = [u for u in train_items if keep_for_training(u, a.output_rate)]
     log.info(f"train : {len(train_items)} extraits ({n0 - len(train_items)} exclus), "
              f"{sum(u['duration'] for u in train_items) / 3600:.1f} h, vocabulaire {len(tok)}")
 
@@ -344,7 +352,7 @@ def main() -> int:
                                                           num_workers=min(2, a.num_workers),
                                                           worker_init_fn=worker_init), items)
 
-    model = ZipformerCTC(len(tok), a.config).to(device)
+    model = ZipformerCTC(len(tok), dict(CONFIGS[a.config], output_rate=a.output_rate)).to(device)
     model_avg = copy.deepcopy(model).to("cpu", torch.float64)
     (a.exp / "config.json").write_text(json.dumps({"config": a.config, "encoder": model.config, "vocab_size": len(tok),
                                                    "args": {k: str(v) for k, v in vars(a).items()}}, indent=1))
@@ -356,10 +364,13 @@ def main() -> int:
     start_epoch, batch_idx, best = 1, 0, math.inf
     if a.init and not a.resume:
         ck = torch.load(a.init, map_location="cpu", weights_only=False)
-        model.load_state_dict(ck["model"])
-        model_avg.load_state_dict({k: v.to(torch.float64) if v.is_floating_point() else v
-                                   for k, v in ck["model"].items()})
-        log.info(f"poids initiaux : {a.init} ({ck.get('source', '?')}, epoch {ck.get('epoch', '?')})")
+        own = model.state_dict()
+        init = {k: v for k, v in ck["model"].items() if k in own}        # 25 → 50 trames/s : sans downsample_output
+        model.load_state_dict(init)
+        model_avg.load_state_dict({k: v.to(torch.float64) if v.is_floating_point() else v for k, v in init.items()})
+        dropped = sorted(set(ck["model"]) - set(init))
+        log.info(f"poids initiaux : {a.init} ({ck.get('source', '?')}, epoch {ck.get('epoch', '?')})"
+                 + (f", ignorés : {dropped}" if dropped else ""))
     if a.resume:
         ckpts = sorted(a.exp.glob("epoch-*.pt"), key=lambda p: int(p.stem.split("-")[1]))
         if ckpts:
@@ -395,7 +406,7 @@ def main() -> int:
             ctc = loss
             if "teacher" in batch:
                 kd, kd_frames = kd_loss(lp.float(), out_lens, batch["teacher"].to(device, non_blocking=True),
-                                        batch["teacher_lens"].to(device))
+                                        batch["teacher_lens"].to(device), offset=a.kd_offset)
                 loss = loss + a.kd_weight * kd
                 tot_kd += float(kd)
                 tot_kd_frames += kd_frames

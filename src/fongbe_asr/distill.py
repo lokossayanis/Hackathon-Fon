@@ -4,9 +4,9 @@ Format attendu (celui des notebooks Kaggle `omni300m_logits` / `omni300m_aug`) :
 par id d'extrait, de forme (T_prof, V) en float16, colonnes dans l'ordre du `vocab.json` du professeur
 (`["<blank>", " ", "a", ...]`), plus ce `vocab.json` (ou `fongbe_vocab.json`) dans le même dossier.
 
-Le professeur n'a ni la même cadence (≈ 50 trames/s contre 25 pour l'élève) ni la même durée quand l'audio de l'élève est
-accéléré/ralenti (variation de vitesse) : on ramène ses probabilités à la longueur de sortie de l'élève par moyenne
-d'aire (`resample_frames`), puis perte KL(professeur ‖ élève) par trame (`kd_loss`).
+Cadence : le professeur sort ≈ 50 trames/s. Élève à 50 trames/s (`output_rate=50`, recommandé) : correspondance trame à
+trame avec un décalage (`shift_frames`, le professeur émet ses lettres ≈ 6 trames plus tard). Élève à 25 trames/s :
+regroupement (`pool_ctc_posteriors`), qui perd des lettres (voir `kd_loss`). Puis perte KL(professeur ‖ élève) par trame.
 """
 from __future__ import annotations
 
@@ -118,18 +118,41 @@ def pool_ctc_posteriors(probs: torch.Tensor, src_lens: torch.Tensor, dst_lens: t
     return out * valid[..., None]
 
 
+def shift_frames(probs: torch.Tensor, src_lens: torch.Tensor, dst_lens: torch.Tensor, dst_max: int,
+                 offset: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+    """Même cadence : la trame i de l'élève reçoit la trame i + offset du professeur, sans mélange de trames.
+
+    Renvoie (N, dst_max, V) et le masque (N, dst_max) des trames qui ont une cible (i < dst_len, 0 ≤ i + offset < src_len)."""
+    n, t_src, v = probs.shape
+    i = torch.arange(dst_max, device=probs.device)[None] + offset                     # (1, dst_max)
+    src = src_lens.to(probs.device)[:, None]
+    valid = (i >= 0) & (i < src) & (torch.arange(dst_max, device=probs.device)[None] < dst_lens.to(probs.device)[:, None])
+    idx = i.clamp(0, t_src - 1).expand(n, -1)
+    out = probs.gather(1, idx[..., None].expand(-1, -1, v))
+    return out * valid[..., None], valid
+
+
 def kd_loss(student_lp: torch.Tensor, student_lens: torch.Tensor, teacher_lp: torch.Tensor,
-            teacher_lens: torch.Tensor, blank: int = 0) -> tuple[torch.Tensor, int]:
+            teacher_lens: torch.Tensor, blank: int = 0, offset: int = 0) -> tuple[torch.Tensor, int]:
     """Somme sur les trames de KL(p_prof ‖ p_élève), pour les extraits qui ont un professeur (teacher_lens > 0).
 
     student_lp (N, T, V) log-probs fp32 ; teacher_lp (N, T_prof, V) log-probs (fp16 accepté).
+    Si les cadences sont égales (élève à 50 trames/s comme le professeur) : correspondance trame à trame décalée de
+    `offset` (`shift_frames`). Sinon (élève à 25 trames/s) : regroupement `pool_ctc_posteriors` — à éviter : sur la
+    validation, le professeur regroupé à 25 trames/s ne se décode plus qu'à 46,5 % de WER (15,1 % à 50 trames/s),
+    tons collés à leur voyelle et lettres doublées perdus.
     Renvoie (somme, nombre de trames comptées)."""
     has = teacher_lens > 0
     if not bool(has.any()):
         return student_lp.new_zeros(()), 0
-    s_lp, s_lens = student_lp[has], student_lens[has]
-    p = pool_ctc_posteriors(teacher_lp[has].float().exp(), teacher_lens[has], s_lens, s_lp.size(1), blank)
+    s_lp, s_lens, t_lens = student_lp[has], student_lens[has], teacher_lens[has]
+    ratio = float(t_lens.sum()) / max(float(s_lens.sum()), 1.0)
+    p = teacher_lp[has].float().exp()
+    if ratio < 1.5:
+        p, mask = shift_frames(p, t_lens, s_lens, s_lp.size(1), offset)
+    else:
+        p = pool_ctc_posteriors(p, t_lens, s_lens, s_lp.size(1), blank)
+        mask = torch.arange(s_lp.size(1), device=s_lp.device)[None] < s_lens.to(s_lp.device)[:, None]
     p = p / p.sum(-1, keepdim=True).clamp(min=1e-8)
     kl = (p * (p.clamp(min=1e-10).log() - s_lp)).sum(-1)                           # (N', T)
-    mask = torch.arange(s_lp.size(1), device=s_lp.device)[None] < s_lens.to(s_lp.device)[:, None]
     return (kl * mask).sum(), int(mask.sum())
