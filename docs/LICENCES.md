@@ -11,6 +11,21 @@ licence : statut ❓ et on ne l'utilise pas tant que ce n'est pas tranché.
 Statuts : ✅ autorisé · ❌ interdit · ❓ à vérifier. Licences vérifiées le 2026-11-24 (API Hugging Face `cardData.license`,
 PyPI, GitHub).
 
+## Système livré : inventaire (au 2026-11-26)
+
+Tout ce que contient `system/` (`build_system.py`, #19) et ce dont il vient :
+
+| Fichier | Contenu | Origine | Licence |
+|---|---|---|---|
+| `model.int8.onnx` | Professeur : Omnilingual CTC-300M fine-tuné (#7), export int8 | Poids de départ [hf-audio/omniasr-ctc-300m-v2](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2), fine-tuning sur les données du concours | Apache-2.0 (modèle de départ) |
+| `student.int8.onnx`, `student_tokens.txt` | Élève Zipformer2 small CTC (#15), export int8 | Entraîné **de zéro** sur les données du concours (aucun poids externe) ; code d'architecture icefall | Code Apache-2.0 (icefall) |
+| `lm_general.bin`, `lm_bible.bin`, `unigrams_*.txt` | LM KenLM 4-grammes mots (#10, #16) | Texte des CSV du concours uniquement (Bible : `Train_religious.csv`) | Données du concours (CC-BY-SA-4.0 + règlement) |
+| `router.json` | Détecteur du lecteur biblique (#16) | Appris sur les données du concours | idem |
+| `vocab.json`, `config.json` | Vocabulaire CTC, réglages | Nos fichiers | — |
+
+L'image Docker part de `python:3.12-slim` (digest figé dans `docker/Dockerfile`) : Python sous licence PSF-2.0, paquets
+Debian sous leurs licences libres respectives.
+
 ## Modèles pré-entraînés
 
 | Ressource | Version / lien | Licence | Commercial | Usage chez nous | Statut |
@@ -60,12 +75,25 @@ PyPI, GitHub).
 | soundfile | 0.14.0 | BSD-3-Clause | Lecture audio |
 | RapidFuzz | 3.14.6 | MIT | `official/score.py` |
 | psutil | 7.2.2 | BSD-3-Clause | Mesures |
-| KenLM | à installer (#10) | LGPL-2.1 (quelques fichiers BSD) | LM n-gram : usage commercial OK ; si on modifie KenLM, fournir ses sources |
-| pyctcdecode | à installer (#10) | Apache-2.0 | Décodeur beam search (candidat) |
-| flashlight-text | à installer (#10) | MIT | Décodeur beam search (candidat) |
+| KenLM | commit `4cb443e` (module Python 0.2.0) | LGPL-2.1 (quelques fichiers BSD) | LM n-gram, inférence livrée : usage commercial OK, non modifié (sinon fournir ses sources) |
+| pyctcdecode | 0.5.0 | Apache-2.0 | Décodeur beam search, inférence livrée |
+| pygtrie | 2.6.2 | Apache-2.0 | Dépendance de pyctcdecode |
+| hypothesis | 6.170.17 | MPL-2.0 | Dépendance déclarée de pyctcdecode (non modifiée : usage commercial OK) |
+| sortedcontainers | 2.4.0 | Apache-2.0 | Dépendance de hypothesis |
+| flatbuffers | 25.12.19 | Apache-2.0 | Dépendance d'ONNX Runtime |
+| packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | Dépendance d'ONNX Runtime |
+| protobuf | 7.36.2 | BSD-3-Clause | Dépendance d'ONNX Runtime |
+| flashlight-text | — | MIT | Non utilisé (pyctcdecode retenu) |
+
+### Code tiers copié dans le dépôt
+
+| Code | Origine | Licence | Usage |
+|---|---|---|---|
+| Encodeur Zipformer2 (`src/fongbe_asr/zipformer/`, PR #28) | [k2-fsa/icefall](https://github.com/k2-fsa/icefall), commit `9d3e1ae`, `egs/librispeech/ASR/zipformer/` ; seuls les imports sont modifiés | Apache-2.0 (LICENSE copié dans le dossier) | Entraînement et export de l'élève (#15) |
 
 ## À faire avant la soumission finale
 
 - Retirer les lignes des ressources finalement non utilisées dans le système livré (ou les marquer « non livré »).
 - Ajouter les attributions exigées (CC-BY-4.0 : Parakeet si utilisé ; CC-BY-SA-4.0 : données).
-- Figer les versions exactes dans le Dockerfile (#21).
+- ~~Figer les versions exactes dans le Dockerfile (#21)~~ : fait (`requirements-infer.txt` + digest de l'image de base).
+- Mettre à jour l'inventaire du système livré si le professeur ou l'élève changent (#12, #34, distillation #15).
