@@ -1,0 +1,22 @@
+{
+ "model": "../models/omni300m-int8-sherpa/model.int8.onnx",
+ "model_tokens": "../models/omni300m-int8-sherpa/tokens.txt",
+ "token_alias": {
+  "<blank>": "<s>"
+ },
+ "frontend": "raw",
+ "vocab": "vocab.json",
+ "max_chunk_s": 25.0,
+ "decoder": {
+  "type": "pyctcdecode",
+  "beam": 32,
+  "lm": {
+   "general": {
+    "path": "../data/lm/models/general.words.4gram.bin",
+    "unigrams": "../data/lm/general.unigrams.txt",
+    "alpha": 0.5,
+    "beta": 1.0
+   }
+  }
+ }
+}

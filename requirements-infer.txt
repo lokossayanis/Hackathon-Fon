@@ -1,0 +1,13 @@
+# Dépendances de l'INFÉRENCE livrée (infer.py) : versions figées, pas de torch (#19, #21).
+# Installation : pip install --no-deps -r requirements-infer.txt
+# (--no-deps : pyctcdecode 0.5.0 déclare numpy<2 mais fonctionne avec numpy 2, vérifié le 2026-11-25)
+numpy==2.5.5
+onnxruntime==1.32.0
+flatbuffers==25.12.19
+packaging==26.3
+protobuf==7.36.2
+pyctcdecode==0.5.0
+pygtrie==2.6.2
+hypothesis==6.170.17
+sortedcontainers==2.4.0
+kenlm @ https://github.com/kpu/kenlm/archive/4cb443e60b7bf2c0ddf3c745378f76cb59e254e5.zip

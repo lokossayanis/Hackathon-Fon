@@ -25,7 +25,8 @@ notebooks/       explorations
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt pytest
+pip install -r requirements.txt pytest   # socle : données, métrique, évaluation, inférence CPU
+pip install -r requirements-train.txt    # en plus pour entraîner en local sur GPU (torch, transformers)
 python -m pytest tests     # si ROS est installé : env -u PYTHONPATH python -m pytest tests
 ```
 
@@ -111,4 +112,4 @@ python official/measure_frugality.py --weights model/ \
 
 - Une branche par issue, PR vers `main`, revue par un coéquipier.
 - Chaque expérience note : config, seed, score de validation (voix `recommended_validation`), RTF.
-- Toute ressource externe (modèle, texte) est ajoutée au registre des licences avant usage.
+- Toute ressource externe (modèle, texte) est ajoutée au [registre des licences](docs/LICENCES.md) avant usage.
