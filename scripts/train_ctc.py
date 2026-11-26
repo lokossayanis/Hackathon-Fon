@@ -34,6 +34,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--vocab-from", type=Path, default=ROOT / "data" / "manifests" / "train.jsonl")
     ap.add_argument("--out", type=Path, help="défaut : runs/<name>")
     ap.add_argument("--no-eval", action="store_true")
+    ap.add_argument("--eval-only", action="store_true", help="pas d'entraînement : évalue runs/<name>/model")
     ap.add_argument("--log", action="store_true", help="logge dans experiments/results.csv (demande --author)")
     ap.add_argument("--author")
     ap.add_argument("--notes", default="")
@@ -59,6 +60,14 @@ def main() -> int:
 
     vocab = omni.build_vocab(u["target"] for u in read_manifest(a.vocab_from))
     omni.save_vocab(vocab, out / "vocab.json")
+    if a.eval_only:  # modèle déjà fine-tuné : tête réduite et vocabulaire sauvegardés avec lui
+        from transformers import AutoProcessor, OmniASRForCTC
+
+        processor = AutoProcessor.from_pretrained(out / "model")
+        model = OmniASRForCTC.from_pretrained(out / "model").to(device)
+        vocab = omni.load_vocab(out / "model" / "fongbe_vocab.json")
+        print(f"évaluation seule de {out / 'model'} · {device} · vocabulaire {len(vocab)} symboles")
+        return evaluate_and_log(a, cfg, model, processor, vocab, device, out)
     rows = [u for p in a.train for u in read_manifest(p)]
     missing = [u["audio_path"] for u in rows if not (a.data / u["audio_path"]).exists()]
     if missing:
@@ -74,12 +83,18 @@ def main() -> int:
     print(ctc_train.train(cfg, model, processor, rows, a.data, out, vocab, device))
     if a.no_eval:
         return 0
+    return evaluate_and_log(a, cfg, model, processor, vocab, device, out)
 
+
+def evaluate_and_log(a, cfg, model, processor, vocab, device, out) -> int:
     from evaluate import SPLITS, append_log, evaluate  # scripts/evaluate.py
 
     val = [u for s in SPLITS for u in read_manifest(a.manifests / f"{s}.jsonl")]
-    preds = ctc_train.transcribe(model, processor, val, a.data, vocab, device, precision=cfg.precision,
-                                 num_workers=cfg.num_workers)
+    if device == "cuda":
+        torch.cuda.empty_cache()
+    # même audio par batch qu'à l'entraînement : 240 s (le défaut de transcribe) sature un GPU de 6 Go
+    preds = ctc_train.transcribe(model, processor, val, a.data, vocab, device, batch_seconds=cfg.batch_seconds,
+                                 precision=cfg.precision, num_workers=cfg.num_workers)
     with (out / "val_predictions.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(["id", "transcription"])
