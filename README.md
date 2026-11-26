@@ -25,9 +25,9 @@ notebooks/       explorations
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # socle : données, métrique, évaluation, inférence CPU
+pip install -r requirements.txt pytest   # socle : données, métrique, évaluation, inférence CPU
 pip install -r requirements-train.txt    # en plus pour entraîner en local sur GPU (torch, transformers)
-pip install pytest && python -m pytest tests   # si ROS est installé : env -u PYTHONPATH python -m pytest tests
+python -m pytest tests     # si ROS est installé : env -u PYTHONPATH python -m pytest tests
 ```
 
 ### Données
