@@ -1,0 +1,13 @@
+{
+  "id": "lokossayanis/fongbe-relabel-uncertain",
+  "title": "fongbe-relabel-uncertain",
+  "code_file": "relabel_uncertain.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["lokossayanis/fongbe-csv", "lokossayanis/fongbe-code"],
+  "competition_sources": [],
+  "kernel_sources": ["lokossayanis/fongbe-omni300m-aug"]
+}
