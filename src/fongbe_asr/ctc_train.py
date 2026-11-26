@@ -43,6 +43,8 @@ class TrainConfig:
     save_every: int = 0                 # 0 = seulement à la fin
     seed: int = 42
     num_workers: int = 4
+    aux_weight: float = 0.0             # > 0 : tête auxiliaire sans tons (#14, fongbe_asr.multitask)
+    tonal_sources: str = "reliable,religious"   # avec aux_weight : seules ces sources nourrissent la tête tonale
 
 
 def seed_everything(seed: int) -> None:
@@ -179,9 +181,20 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = [r for r in rows if r["duration"] <= cfg.max_seconds and r["target"].strip()]
     durations = np.array([r["duration"] for r in rows])
-    data = SpeechSet(rows, data_root, vocab)
     collate = Collator(processor.feature_extractor)
-    params = [p for p in model.parameters() if p.requires_grad]
+    aux = None
+    if cfg.aux_weight > 0:
+        from fongbe_asr import multitask
+
+        plain_vocab = multitask.toneless_vocab(vocab)
+        aux = multitask.AuxHead(model.ctc_head, vocab, plain_vocab).to(device)
+        data = multitask.MultiTaskSet(rows, data_root, vocab, plain_vocab, tuple(cfg.tonal_sources.split(",")))
+        collate = multitask.MultiTaskCollator(collate)
+        print(f"tête sans tons : {len(plain_vocab)} symboles, poids {cfg.aux_weight} · tête tonale sur "
+              f"{sum(data.tonal)}/{len(rows)} extraits ({cfg.tonal_sources})", flush=True)
+    else:
+        data = SpeechSet(rows, data_root, vocab)
+    params = [p for p in model.parameters() if p.requires_grad] + (list(aux.parameters()) if aux else [])
     optimizer = make_optimizer(cfg, params)
     warm, steps = max(1, cfg.warmup), cfg.steps        # warmup linéaire puis décroissance linéaire (comme #7)
     sched = torch.optim.lr_scheduler.LambdaLR(
@@ -192,6 +205,7 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
     log.write("step,loss,lr,minutes,max_mem_gb\n")
     step = micro = epoch = 0
     running: list[float] = []
+    running_parts: list[dict] = []
     start = time.time()
     model.train()
     while step < cfg.steps:
@@ -204,7 +218,12 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
         for batch in loader:
             batch = {k: v.to(device) for k, v in batch.items()}
             with torch.autocast(device_type=device, dtype=dtype, enabled=dtype is not None):
-                loss = model(**batch).loss / cfg.grad_accum
+                if aux is not None:
+                    loss, parts = multitask.multitask_loss(model, aux, batch, cfg.aux_weight)
+                    running_parts.append(parts)
+                    loss = loss / cfg.grad_accum
+                else:
+                    loss = model(**batch).loss / cfg.grad_accum
             if not torch.isfinite(loss):           # extrait trop court pour sa cible (CTC infini) : ignoré
                 optimizer.zero_grad(set_to_none=True)
                 continue
@@ -224,7 +243,13 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
                 mins = (time.time() - start) / 60
                 mem = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else 0.0
                 loss_avg = float(np.mean(running)) if running else math.nan
-                print(f"step {step:5d}/{cfg.steps}  loss {loss_avg:.3f}  {mins:6.1f} min  {mem:.1f} Go", flush=True)
+                detail = ""
+                if running_parts:
+                    detail = (f"  (tonale {np.mean([p['tonal'] for p in running_parts]):.3f}, "
+                              f"sans tons {np.mean([p['plain'] for p in running_parts]):.3f})")
+                    running_parts = []
+                print(f"step {step:5d}/{cfg.steps}  loss {loss_avg:.3f}{detail}  {mins:6.1f} min  {mem:.1f} Go",
+                      flush=True)
                 log.write(f"{step},{loss_avg:.4f},{sched.get_last_lr()[0]:.2e},{mins:.1f},{mem:.2f}\n")
                 log.flush()
                 running = []
@@ -232,6 +257,8 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
                 model.save_pretrained(out_dir / "model")
                 processor.save_pretrained(out_dir / "model")
                 omni.save_vocab(vocab, out_dir / "model" / "fongbe_vocab.json")
+                if aux is not None:   # hors de model/ : l'inférence et l'export n'utilisent que la tête tonale
+                    torch.save({"state_dict": aux.state_dict(), "vocab": plain_vocab}, out_dir / "aux_head.pt")
             if step >= cfg.steps:
                 break
     log.close()
