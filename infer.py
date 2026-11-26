@@ -26,7 +26,9 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
   decoder.rescore optionnel : {"nbest": 16, "weights": [0.5, 0.5], "prune_history": false} — le beam + LM propose
                   un N-best, chaque hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève)
                   (`fongbe_asr.rescore`). prune_history=true donne le même top-1 que le décodage sans rescorage (meilleur
-                  de 0,1 point) mais un N-best plus court (7,6 hypothèses en moyenne sur val_general, 2 sur val_bible)
+                  de 0,1 point) mais un N-best plus court (7,6 hypothèses en moyenne sur val_general, 2 sur val_bible) ;
+                  "both" réunit les N-best des deux réglages (dédoublonnés) avant le rescorage : meilleur val_mix
+                  mesuré (9,62 % contre 9,70 % pour false et 9,80 % pour true, élève 0,5)
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
@@ -188,8 +190,19 @@ class PyCTC:
         if not self.rescore:
             return dec.decode(lp, beam_width=self.beam)
         from fongbe_asr.rescore import rescore
-        beams = dec.decode_beams(lp, beam_width=self.beam, prune_history=bool(self.rescore.get("prune_history", False)))
-        return rescore(beams, [lp, *extra], self.rescore["weights"], self.index, int(self.rescore.get("nbest", 16)))
+        nbest, mode = int(self.rescore.get("nbest", 16)), self.rescore.get("prune_history", False)
+        if mode == "both":
+            beams, seen = [], set()
+            for ph in (False, True):
+                for b in dec.decode_beams(lp, beam_width=self.beam, prune_history=ph)[:nbest]:
+                    key = " ".join(b[0].split())
+                    if key not in seen:
+                        seen.add(key)
+                        beams.append(b)
+            nbest = len(beams)
+        else:
+            beams = dec.decode_beams(lp, beam_width=self.beam, prune_history=bool(mode))
+        return rescore(beams, [lp, *extra], self.rescore["weights"], self.index, nbest)
 
 
 def make_decoder(vocab, cfg, base):
