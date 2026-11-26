@@ -4,6 +4,10 @@ Bibliothèque standard uniquement : marche en local comme sur Kaggle.
 
     python scripts/download_audio.py --parts test reliable --dest data
     python scripts/download_audio.py --parts all --dest /kaggle/temp/fongbe
+    python scripts/download_audio.py --parts uncertain --only uncertain_used.jsonl --dest /tmp/fongbe
+
+`--only` (manifestes JSONL ou CSV avec une colonne `audio_path`) : n'extrait que ces fichiers, et arrête de
+télécharger dès qu'ils sont tous présents (sous-ensemble de l'incertain qui tient sur le disque, #13).
 
 Parties : test, reliable, religious, uncertain (ou all). Les archives déjà extraites sont sautées,
 chaque archive est supprimée après extraction pour ne pas occuper deux fois l'espace.
@@ -12,8 +16,10 @@ chaque archive est supprimée après extraction pour ne pas occuper deux fois l'
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import http.client
+import json
 import shutil
 import sys
 import tarfile
@@ -88,28 +94,59 @@ def _download_once(url: str, target: Path, size: int) -> None:
     print()
 
 
+def read_wanted(paths: list[Path]) -> set[str]:
+    """Chemins audio (relatifs à --dest) listés dans des manifestes JSONL ou des CSV avec une colonne audio_path."""
+    wanted = set()
+    for p in paths:
+        with p.open(encoding="utf-8-sig", newline="") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()] if p.suffix == ".jsonl" else csv.DictReader(fh)
+            wanted |= {r["audio_path"].lstrip("./") for r in rows if r.get("audio_path")}
+    return wanted
+
+
+def extract(tar_path: Path, dest: Path, wanted: set[str] | None) -> int:
+    with tarfile.open(tar_path) as tar:
+        members = None
+        if wanted is not None:
+            members = [m for m in tar.getmembers() if m.isfile() and m.name.lstrip("./") in wanted]
+        try:
+            tar.extractall(dest, members=members, filter="data")
+        except TypeError:  # Python < 3.11.4
+            tar.extractall(dest, members=members)
+        return len(members) if members is not None else -1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--parts", nargs="+", default=["test"], choices=[*PREFIXES, "all"])
     parser.add_argument("--dest", type=Path, default=Path("data"))
     parser.add_argument("--keep-tar", action="store_true", help="ne pas supprimer les archives après extraction")
+    parser.add_argument("--only", nargs="+", type=Path, help="manifestes : n'extraire que leurs fichiers audio")
     args = parser.parse_args()
+    wanted = read_wanted(args.only) if args.only else None
 
     parts = list(PREFIXES) if "all" in args.parts else args.parts
-    wanted = tuple(PREFIXES[p] for p in parts)
-    files = [f for f in list_bucket() if f["key"].startswith(wanted)]
+    prefixes = tuple(PREFIXES[p] for p in parts)
+    files = [f for f in list_bucket() if f["key"].startswith(prefixes)]
     total = sum(f["size"] for f in files)
     args.dest.mkdir(parents=True, exist_ok=True)
 
     free = shutil.disk_usage(args.dest).free
     print(f"{len(files)} archives, {total / 1e9:.1f} Go à télécharger ; libre : {free / 1e9:.1f} Go")
-    if free < max(f["size"] for f in files) * 1.1 + total:
+    if wanted is None and free < max(f["size"] for f in files) * 1.1 + total:
         print("⚠️  Espace probablement insuffisant (archive + contenu extrait).", file=sys.stderr)
 
     done_dir = args.dest / ".extracted"
     done_dir.mkdir(exist_ok=True)
     failures = []
+    if wanted is not None:
+        print(f"--only : {len(wanted)} fichiers voulus, extraction sélective (archive vérifiée puis supprimée)")
     for f in files:
+        if wanted is not None:
+            missing = {w for w in wanted if not (args.dest / w).exists()}
+            if not missing:
+                print("✓ tous les fichiers voulus sont présents, arrêt")
+                break
         marker = done_dir / f["key"]
         if marker.exists():
             print(f"✓ {f['key']} déjà extrait")
@@ -121,19 +158,21 @@ def main() -> int:
             tar_path.unlink()
             failures.append(f["key"])
             continue
-        with tarfile.open(tar_path) as tar:
-            try:
-                tar.extractall(args.dest, filter="data")
-            except TypeError:  # Python < 3.11.4
-                tar.extractall(args.dest)
-        marker.touch()
+        n = extract(tar_path, args.dest, missing if wanted is not None else None)
+        if wanted is None:
+            marker.touch()  # extraction partielle (--only) : pas de marqueur, l'archive reste à extraire en entier
         if not args.keep_tar:
             tar_path.unlink()
-        print(f"✓ {f['key']} vérifié et extrait")
+        print(f"✓ {f['key']} vérifié et extrait" + (f" ({n} fichiers voulus)" if wanted is not None else ""))
 
     if failures:
         print(f"{len(failures)} archive(s) en échec : {', '.join(failures)}", file=sys.stderr)
         return 1
+    if wanted is not None:
+        left = sum(not (args.dest / w).exists() for w in wanted)
+        if left:
+            print(f"⚠️  {left} fichiers voulus introuvables dans les archives demandées", file=sys.stderr)
+            return 1
     print(f"Terminé. Audio dans {args.dest.resolve()}")
     return 0
 
