@@ -84,6 +84,9 @@ une moitié, mesuré sur l'autre).
 - L'oracle reste loin (6,6 à 7 %) : la bonne hypothèse est souvent dans le N-best, mais ces scores ne savent pas la
   trouver. Le gain viendra des modèles acoustiques (professeur #34, élève distillé #15, modèle final #12), pas du
   réglage du rescorage.
+- **MBR** (hypothèse de risque minimal : distance en syllabes tonales, pondérée par la probabilité a posteriori des
+  hypothèses, température réglée par split) : 9,64 % → **9,61 %** en validation croisée (T = 1 général, T = 5 Bible),
+  rien avec un 32-best. Gain à la limite du bruit : non intégré, à retester avec le professeur #34.
 - Après chaque nouveau professeur ou élève, relancer `tune_rescore.py` pour vérifier les poids (Yanis utilise 0,3 pour
   l'élève avec le professeur #34).
 
