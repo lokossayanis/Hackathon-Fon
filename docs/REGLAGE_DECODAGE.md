@@ -90,6 +90,23 @@ une moitié, mesuré sur l'autre).
 - Après chaque nouveau professeur ou élève, relancer `tune_rescore.py` pour vérifier les poids (Yanis utilise 0,3 pour
   l'élève avec le professeur #34).
 
+## Système livré avec le professeur #34 (augmentation)
+
+`bash scripts/export/update_teacher.sh lokossayanis/fongbe-omni300m-aug omni300m_aug <CSV de validation>` : export
+int8 355,2 Mo (décodage glouton identique sur 5 des 8 extraits de contrôle), élève et LM inchangés.
+
+| Mesure | val_general | val_bible | val_mix |
+|---|---|---|---|
+| Validation complète, log-probs fp32, rescorage 1 / 0,5 | 12,15 % | 3,30 % | **9,30 %** |
+| idem, poids réglés par split (validation croisée) | 12,18 % | 3,25 % | 9,31 % |
+| 1 500 extraits, chaîne fp32 (professeur + élève) | 12,59 % | 3,09 % | 9,54 % |
+| **1 500 extraits, chaîne int8 de `infer.py`** | 12,57 % | 3,05 % | **9,51 %** |
+
+- L'int8 ne coûte rien (argmax du professeur identique au fp32 sur 99,2 % des trames). Les poids 1 / 0,5 restent bons.
+- `check_offline.sh` sur 296 extraits de validation : hors ligne ✓, déterministe ✓, **387,3 Mo, RTF 0,228, RAM 0,87 Go**.
+- Hypothèses proposées aussi par l'élève (`tune_rescore.py --student-beams`) : l'oracle passe de 6,60 % à 5,61 %, mais
+  le choix ne suit pas (validation croisée 9,32 % contre 9,31 %). Non retenu.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le
