@@ -5,7 +5,8 @@
         --student data/student/logprobs/val_general.npz data/student/logprobs/val_bible.npz --name prof18k [--jobs 11]
 
 Étape 1 (mise en cache dans `runs/rescore/<nom>.pkl`, relancée seulement avec `--rebuild`) : pour chaque extrait de
-validation, union des N-best du beam + LM (`prune_history` false et true, comme `infer.py` en mode "both"), et pour
+validation, union des N-best du beam + LM (`prune_history` false et true, comme `infer.py` en mode "both" ; avec
+`--student-beams`, aussi ceux du beam + LM sur les log-probs de l'élève), et pour
 chaque hypothèse : score LM de pyctcdecode, log P_CTC sous le professeur et sous l'élève (`fongbe_asr.rescore`), score
 d'un LM de syllabes KenLM (unité de la métrique), nombre de syllabes, et sa contribution exacte au `weighted_wer`.
 
@@ -43,8 +44,9 @@ FEATS = ("lm", "t", "s", "syl", "nsyl")
 _W = {}
 
 
-def _init(T, S, refs, vocab, beam, nbest, syl_order):
-    _W.update(T=T, S=S, refs=refs, vocab=vocab, beam=beam, nbest=nbest, syl_order=syl_order, dec={}, syl={})
+def _init(T, S, refs, vocab, beam, nbest, syl_order, student_beams):
+    _W.update(T=T, S=S, refs=refs, vocab=vocab, beam=beam, nbest=nbest, syl_order=syl_order,
+              student_beams=student_beams, dec={}, syl={})
 
 
 def _work(job):
@@ -64,8 +66,9 @@ def _work(job):
         ref = syllabify(_W["refs"][i]).split()
         n = len(ref)
         beams, seen = [], set()
-        for ph in (False, True):
-            for bm in dec.decode_beams(lt, beam_width=_W["beam"], prune_history=ph)[:_W["nbest"]]:
+        sources = [lt, ls] if _W["student_beams"] else [lt]     # l'élève propose aussi ses hypothèses
+        for lp, ph in itertools.product(sources, (False, True)):
+            for bm in dec.decode_beams(lp, beam_width=_W["beam"], prune_history=ph)[:_W["nbest"]]:
                 text = " ".join(bm[0].split())
                 if text not in seen:
                     seen.add(text)
@@ -98,7 +101,7 @@ def build_cache(a, path):
     cache = {s: {} for s in MIX}
     allrefs = {i: t for r in refs.values() for i, t in r.items()}
     with mp.get_context("fork").Pool(a.jobs, initializer=_init,
-                                     initargs=(T, S, allrefs, vocab, a.beam, a.nbest, a.syl_order)) as pool:
+                                     initargs=(T, S, allrefs, vocab, a.beam, a.nbest, a.syl_order, a.student_beams)) as pool:
         for (s, _), out in zip(jobs, pool.imap(_work, jobs)):
             cache[s].update(out)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +139,8 @@ def main():
     ap.add_argument("--name", default="rescore")
     ap.add_argument("--rebuild", action="store_true")
     ap.add_argument("--limit", type=int, help="extraits par split (essai rapide)")
+    ap.add_argument("--student-beams", action="store_true",
+                    help="ajoute au N-best les hypothèses du beam + LM sur les log-probs de l'élève")
     a = ap.parse_args()
 
     path = ROOT / "runs/rescore" / f"{a.name}.pkl"
