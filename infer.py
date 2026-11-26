@@ -27,8 +27,9 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                   un N-best, chaque hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève)
                   (`fongbe_asr.rescore`). prune_history=true donne le même top-1 que le décodage sans rescorage (meilleur
                   de 0,1 point) mais un N-best plus court (7,6 hypothèses en moyenne sur val_general, 2 sur val_bible) ;
-                  "both" réunit les N-best des deux réglages (dédoublonnés) avant le rescorage : meilleur val_mix
-                  mesuré (9,62 % contre 9,70 % pour false et 9,80 % pour true, élève 0,5)
+                  "both" réunit les N-best des deux réglages (dédoublonnés) avant le rescorage. val_mix complet
+                  (poids 0,5 / 0,5) : sans rescorage 9,86 %, false 9,76 %, true 9,82 %, both 9,69 % ; both avec
+                  poids 1 / 0,5 : 9,64 %
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
