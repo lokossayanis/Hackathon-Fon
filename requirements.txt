@@ -8,5 +8,6 @@ kaldi-native-fbank>=1.20   # fbank de l'élève Zipformer (#15), en NumPy : entr
 onnxruntime>=1.20         # inférence CPU de l'élève exporté (scripts/infer_student.py)
 onnx>=1.17                 # export + quantification int8 (scripts/export_student_onnx.py)
 
-# Ajoutés au fil des décisions d'équipe (modèle, décodeur, export) :
-# torch, transformers, onnxruntime, pyctcdecode, kenlm, ...
+# Entraînement local (torch, transformers…) : voir requirements-train.txt
+# Ajoutés au fil des décisions d'équipe (inférence, décodeur, export) :
+# onnxruntime, pyctcdecode, kenlm, ...
