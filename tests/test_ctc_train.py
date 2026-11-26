@@ -65,3 +65,15 @@ def test_freeze_train_and_transcribe(tmp_path):
     assert (tmp_path / "run" / "train_log.csv").read_text().count("\n") == 3
     preds = ctc_train.transcribe(m, p, rows[:3], tmp_path, vocab, "cpu", num_workers=0)
     assert len(preds) == 3 and all(isinstance(x, str) for x in preds)
+
+
+def test_epoch_subset_caps_the_uncertain_share():
+    import numpy as np
+
+    rows = [{"source": "reliable", "duration": 2.0}] * 10 + [{"source": "uncertain", "duration": 1.0}] * 30
+    sub = ctc_train.epoch_subset(rows, 0.2, seed=0)
+    unc = [i for i in sub if rows[i]["source"] == "uncertain"]
+    assert len(sub) - len(unc) == 10                                   # tout le fiable
+    assert sum(rows[i]["duration"] for i in unc) == 5.0                # 20 % de 25 s
+    assert set(ctc_train.epoch_subset(rows, 0.2, seed=1)) != set(sub)  # autre tirage à l'époque suivante
+    assert np.array_equal(ctc_train.epoch_subset(rows, 0.0, seed=0), np.arange(40))

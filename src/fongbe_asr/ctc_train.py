@@ -45,6 +45,7 @@ class TrainConfig:
     num_workers: int = 4
     aux_weight: float = 0.0             # > 0 : tête auxiliaire sans tons (#14, fongbe_asr.multitask)
     tonal_sources: str = "reliable,religious"   # avec aux_weight : seules ces sources nourrissent la tête tonale
+    uncertain_share: float = 0.0        # > 0 : à chaque époque, tirage de l'incertain à cette part de l'audio (#14)
 
 
 def seed_everything(seed: int) -> None:
@@ -69,6 +70,23 @@ def duration_batches(durations, batch_seconds: float, max_batch: int, shuffle: b
     if shuffle:
         random.Random(seed).shuffle(batches)
     return batches
+
+
+def epoch_subset(rows: list[dict], share: float, seed: int) -> np.ndarray:
+    """Indices d'une époque : tout le non-incertain + un tirage d'incertain tel qu'il fasse `share` de l'audio.
+    Un tirage différent à chaque époque : on parcourt tout l'incertain au fil des époques sans qu'il prenne la
+    place du fiable dans chaque batch. share ≤ 0 (ou ≥ part naturelle) : tout le monde."""
+    idx = np.arange(len(rows))
+    unc = np.array([r.get("source") == "uncertain" for r in rows])
+    dur = np.array([r["duration"] for r in rows])
+    if share <= 0 or not unc.any() or unc.all():
+        return idx
+    budget = share / (1 - share) * dur[~unc].sum()
+    if budget >= dur[unc].sum():
+        return idx
+    perm = np.random.default_rng(seed).permutation(idx[unc])
+    take = perm[np.cumsum(dur[perm]) <= budget]
+    return np.sort(np.concatenate([idx[~unc], take]))
 
 
 def load_audio(path: str) -> np.ndarray:
@@ -209,7 +227,12 @@ def train(cfg: TrainConfig, model, processor, rows: list[dict], data_root: Path,
     start = time.time()
     model.train()
     while step < cfg.steps:
-        batches = duration_batches(durations, cfg.batch_seconds, cfg.max_batch, shuffle=True, seed=cfg.seed + epoch)
+        sub = epoch_subset(rows, cfg.uncertain_share, cfg.seed + epoch)
+        batches = [[int(sub[j]) for j in b] for b in
+                   duration_batches(durations[sub], cfg.batch_seconds, cfg.max_batch, shuffle=True, seed=cfg.seed + epoch)]
+        if epoch == 0 and len(sub) < len(rows):
+            print(f"incertain tiré à {cfg.uncertain_share:.0%} de l'audio : {len(sub)}/{len(rows)} extraits par époque",
+                  flush=True)
         g = torch.Generator()
         g.manual_seed(cfg.seed + epoch)
         loader = DataLoader(data, batch_sampler=batches, collate_fn=collate, num_workers=cfg.num_workers,
