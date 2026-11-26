@@ -38,8 +38,36 @@ Bible, 3,4 h), log-probs de `infer.py --dump-logits` contre celles du notebook, 
 La quantification int8 ne coûte rien de mesurable. RTF de l'encodeur 0,43 à 0,45 avec 4 processus simultanés sur la
 machine (0,36 seul). Système assemblé (`build_system.py`, LM `--final`, routeur) : **361,7 Mo**.
 
+## Rescorage N-best avec l'élève (#19)
+
+Le beam + LM du professeur propose un N-best ; chaque hypothèse est rescorée par LM + Σ w · log P_CTC sous le
+professeur et sous l'élève Zipformer de Raoul (#15, `fongbe_asr.rescore`). `infer.py` remet les colonnes de l'élève
+(ordre de son `tokens.txt`) dans l'ordre du vocabulaire du professeur. Validation complète, log-probs fp32 du
+professeur, LM appris sur le train seul :
+
+| Décodage | val_general | val_bible | val_mix |
+|---|---|---|---|
+| Sans rescorage (`decode`, système précédent) | 12,74 % | 3,78 % | 9,86 % |
+| 16-best `prune_history=false`, poids 0,5 / 0,5 | 12,59 % | 3,78 % | 9,76 % |
+| 16-best `prune_history=true`, poids 0,5 / 0,5 | 12,68 % | 3,77 % | 9,82 % |
+| Union des deux N-best (`both`), poids 0,5 / 0,5 | 12,50 % | 3,78 % | 9,69 % |
+| **Union (`both`), poids 1 / 0,5** | **12,46 %** | **3,69 %** | **9,64 %** |
+| idem, élève **int8** de `infer.py` | 12,46 % | 3,69 % | **9,64 %** |
+
+- `prune_history=true` (ce que fait `decode()`) donne un N-best court (7,4 hypothèses en moyenne sur le général, 2 sur
+  la Bible) ; `false` donne un top-1 moins bon. Réunir les deux (proposé par Yanis) gagne sur les deux tableaux.
+- Le rescorage avec le professeur seul n'apporte rien (10,26 % → 10,27 % sur 1 500 extraits) : le gain vient de l'élève.
+- L'élève int8 exporté (`model.int8.onnx`, 25,6 Mo) donne le même score que ses log-probs fp32 ; argmax identique sur
+  99,2 % des trames.
+
+Système livré (`build_system.py --student-dir … --rescore-weights 1 0.5 --prune-history both`, LM `--final`),
+`scripts/check_offline.sh` sur 296 extraits de validation (38,6 min) : hors ligne ✓, déterministe ✓,
+**387,3 Mo, RTF 0,228** (professeur 0,196, élève 0,019, décodage + rescorage 0,012), **RAM 0,87 Go**.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le
   train, le LM Bible devrait apporter davantage, sans qu'on puisse le mesurer ici.
 - LM de soumission : train + validation (`build_corpus.py --final`), mêmes réglages.
+- Oracle 16-best : 7,15 % sur val_mix, contre 9,64 % après rescorage : il reste de la marge dans le choix de
+  l'hypothèse (poids par split, LM syllabes dans le score).
