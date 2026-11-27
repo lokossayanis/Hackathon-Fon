@@ -1,0 +1,13 @@
+{
+  "id": "lurcri/fongbe-omni1b-essai",
+  "title": "fongbe-omni1b-essai",
+  "code_file": "omni1b_essai.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["lokossayanis/fongbe-csv", "lokossayanis/fongbe-code"],
+  "competition_sources": [],
+  "kernel_sources": []
+}
