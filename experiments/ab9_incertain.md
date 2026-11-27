@@ -57,12 +57,24 @@ C'est la recette de #7 (tout le modèle est entraîné), avec un batch plus peti
 
 ## Résultats
 
-À remplir (une ligne par variante dans `experiments/results.csv`, noms `ab9-*`).
+Une ligne par variante dans `experiments/results.csv` (noms `ab9-*`). Glouton, en % ; TER = TER conditionnel du général.
 
-| Variante | SER sans tons (gén.) | TER (gén.) | WER val_general | WER val_bible | val_mix |
-|---|---|---|---|---|---|
-| A_fiable | | | | | |
-| B_incertain | | | | | |
-| C_incertain_masque | | | | | |
+| Variante | Steps | SER sans tons (gén.) | TER (gén.) | WER val_general | WER val_bible | val_mix |
+|---|---|---|---|---|---|---|
+| A_fiable | 3 000 | 16,05 | 9,02 | 22,95 | 24,35 | 23,40 |
+| B_incertain | 3 000 | 17,45 | 10,05 | 25,33 | 24,18 | 24,96 |
+| C_incertain_masque | 3 000 | 17,64 | 14,08 | 28,90 | 26,32 | 28,07 |
+| **A_fiable** | 6 000 | **14,38** | **7,96** | **20,37** | 23,68 | **21,43** |
+| B_incertain | 6 000 | 15,58 | 8,64 | 22,54 | 23,15 | 22,74 |
+| D : 2 têtes, λ = 0,3 (#14) | 6 000 | 15,30 | 9,27 | 22,48 | 23,74 | 22,88 |
+| E : tons ré-étiquetés (#13) | 6 000 | 15,61 | 8,47 | 22,16 | **22,81** | 22,37 |
+| E-20 : ré-étiquetés, incertain à 20 % | 6 000 | 14,69 | 8,21 | 20,85 | 23,32 | 21,65 |
+| D-20 : 2 têtes, incertain à 20 % | 6 000 | 14,58 | 8,49 | 21,06 | 23,73 | 21,92 |
 
-**Décision pour le professeur** : à remplir.
+À 6 000 steps, B a vu le fiable autant de fois que A à 3 000 steps. Les comparaisons à calcul égal sont les lignes à 6 000 steps.
+
+**Décision** :
+- Aucune variante avec incertain ne bat le fiable seul en local.
+- Le ré-étiquetage (#13) est la meilleure façon d'utiliser l'incertain : meilleur WER Bible, et E-20 bat D-20.
+- À pleine échelle sur Kaggle (copie du run 2 + incertain ré-étiqueté à 20 %, `omni300m-relabel2-12k`), le glouton val_mix fait 11,26 % contre 11,34 %, sous le seuil fixé d'avance (−0,2 point).
+- **L'incertain est abandonné**, et la tête auxiliaire sans tons (#14) aussi. Le professeur reste entraîné sur fiable + Bible.
