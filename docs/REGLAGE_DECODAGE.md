@@ -64,6 +64,49 @@ Système livré (`build_system.py --student-dir … --rescore-weights 1 0.5 --pr
 `scripts/check_offline.sh` sur 296 extraits de validation (38,6 min) : hors ligne ✓, déterministe ✓,
 **387,3 Mo, RTF 0,228** (professeur 0,196, élève 0,019, décodage + rescorage 0,012), **RAM 0,87 Go**.
 
+### Réglage des poids du rescorage : pas de gain (#20)
+
+`scripts/decode/tune_rescore.py` met en cache l'union des N-best et, par hypothèse, le score LM mots, log P_CTC
+professeur et élève, un LM de syllabes KenLM 4-grammes (train seul) et le nombre de syllabes, puis règle
+`w_prof`, `w_élève`, `w_syl`, `w_len` **par split**. Le gain est mesuré par validation croisée en 2 moitiés (réglé sur
+une moitié, mesuré sur l'autre).
+
+| N-best / beam | Réglage | val_general | val_bible | val_mix |
+|---|---|---|---|---|
+| 16 / 64 | poids actuels 1 / 0,5 | 12,46 % | 3,70 % | 9,64 % |
+| 16 / 64 | meilleur sur toute la validation (optimiste) | 12,39 % | 3,56 % | 9,56 % |
+| 16 / 64 | **validation croisée** | 12,48 % | 3,63 % | **9,63 %** |
+| 32 / 128 | **validation croisée** | 12,47 % | 3,65 % | **9,63 %** |
+| 16 / 64 | oracle (meilleure hypothèse du N-best) | 9,24 % | 2,25 % | 6,99 % |
+
+- Le réglage fin des poids, le LM syllabes, le bonus de longueur et un N-best plus large ne gagnent rien de mesurable
+  (0,01 point) : les poids choisis changent d'une moitié à l'autre, l'optimum est plat. On garde 1 / 0,5.
+- L'oracle reste loin (6,6 à 7 %) : la bonne hypothèse est souvent dans le N-best, mais ces scores ne savent pas la
+  trouver. Le gain viendra des modèles acoustiques (professeur #34, élève distillé #15, modèle final #12), pas du
+  réglage du rescorage.
+- **MBR** (hypothèse de risque minimal : distance en syllabes tonales, pondérée par la probabilité a posteriori des
+  hypothèses, température réglée par split) : 9,64 % → **9,61 %** en validation croisée (T = 1 général, T = 5 Bible),
+  rien avec un 32-best. Gain à la limite du bruit : non intégré, à retester avec le professeur #34.
+- Après chaque nouveau professeur ou élève, relancer `tune_rescore.py` pour vérifier les poids (Yanis utilise 0,3 pour
+  l'élève avec le professeur #34).
+
+## Système livré avec le professeur #34 (augmentation)
+
+`bash scripts/export/update_teacher.sh lokossayanis/fongbe-omni300m-aug omni300m_aug <CSV de validation>` : export
+int8 355,2 Mo (décodage glouton identique sur 5 des 8 extraits de contrôle), élève et LM inchangés.
+
+| Mesure | val_general | val_bible | val_mix |
+|---|---|---|---|
+| Validation complète, log-probs fp32, rescorage 1 / 0,5 | 12,15 % | 3,30 % | **9,30 %** |
+| idem, poids réglés par split (validation croisée) | 12,18 % | 3,25 % | 9,31 % |
+| 1 500 extraits, chaîne fp32 (professeur + élève) | 12,59 % | 3,09 % | 9,54 % |
+| **1 500 extraits, chaîne int8 de `infer.py`** | 12,57 % | 3,05 % | **9,51 %** |
+
+- L'int8 ne coûte rien (argmax du professeur identique au fp32 sur 99,2 % des trames). Les poids 1 / 0,5 restent bons.
+- `check_offline.sh` sur 296 extraits de validation : hors ligne ✓, déterministe ✓, **387,3 Mo, RTF 0,228, RAM 0,87 Go**.
+- Hypothèses proposées aussi par l'élève (`tune_rescore.py --student-beams`) : l'oracle passe de 6,60 % à 5,61 %, mais
+  le choix ne suit pas (validation croisée 9,32 % contre 9,31 %). Non retenu.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le
