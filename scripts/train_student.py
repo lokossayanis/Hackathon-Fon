@@ -289,6 +289,8 @@ def main() -> int:
     ap.add_argument("--max-batches", type=int, default=0, help="arrête l'epoch après N lots (tests rapides)")
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--resume", action="store_true", help="reprend au dernier epoch-N.pt de --exp")
+    ap.add_argument("--keep-from", type=int, default=0,
+                    help="garde tous les epoch-N.pt à partir de N (pour scripts/average_student.py) ; 0 = les 2 derniers")
     ap.add_argument("--init", type=Path, help="part des poids d'un best.pt / averaged.pt (affinage) au lieu de zéro")
     ap.add_argument("--teacher", type=Path, help="dossier des log-probs du professeur (*.npz + vocab.json) : distillation")
     ap.add_argument("--batch-count-offset", type=float, default=None,
@@ -463,8 +465,9 @@ def main() -> int:
         torch.save({"model": model.state_dict(), "model_avg": model_avg.state_dict(),
                     "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "epoch": epoch,
                     "batch_idx": batch_idx, "best": best}, a.exp / f"epoch-{epoch}.pt")
-        for old in a.exp.glob("epoch-*.pt"):          # on ne garde que les 2 derniers points de reprise
-            if int(old.stem.split("-")[1]) < epoch - 1:
+        for old in a.exp.glob("epoch-*.pt"):          # on ne garde que les 2 derniers points de reprise…
+            n = int(old.stem.split("-")[1])
+            if n < epoch - 1 and not (a.keep_from and n >= a.keep_from):   # … sauf ceux à moyenner ensuite
                 old.unlink()
         model.train()
     log.info(f"terminé, meilleur val_mix {best:.4f}")
