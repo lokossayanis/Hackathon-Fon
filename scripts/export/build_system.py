@@ -1,0 +1,83 @@
+#!/usr/bin/env python
+"""Assemble le dossier livrable `system/` (#19, #21) : tout ce que lit `infer.py`, et rien d'autre.
+
+    python scripts/export/build_system.py --model-dir runs/export_omni --out system \
+        --lm-general data/lm/models/general.words.4gram.bin --unigrams-general data/lm/general.unigrams.txt \
+        --lm-bible data/lm/models/bible.words.4gram.bin --unigrams-bible data/lm/bible.unigrams.txt \
+        --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32] \
+        [--student-dir data/student/onnx/eleve_zipformer_int8 --rescore-weights 1 0.5 --prune-history both]
+
+`--model-dir` est la sortie de `export_omni.py` (model.int8.onnx + vocab.json). Sans LM : décodage glouton. Sans
+`--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19). Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
+(taille et SHA-256 de chaque fichier : la taille totale est celle comptée par measure_frugality).
+"""
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+
+def sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--model-dir", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=Path("system"))
+    ap.add_argument("--lm-general"); ap.add_argument("--unigrams-general")
+    ap.add_argument("--lm-bible"); ap.add_argument("--unigrams-bible")
+    ap.add_argument("--router")
+    ap.add_argument("--alpha", type=float, default=0.5); ap.add_argument("--beta", type=float, default=1.0)
+    ap.add_argument("--alpha-bible", type=float); ap.add_argument("--beta-bible", type=float)
+    ap.add_argument("--beam", type=int, default=32)
+    ap.add_argument("--max-chunk-s", type=float, default=25.0)
+    ap.add_argument("--student-dir", type=Path, help="élève ONNX (#15) : model.int8.onnx + tokens.txt, pour le rescorage")
+    ap.add_argument("--rescore-weights", type=float, nargs=2, default=[1.0, 0.5], metavar=("PROF", "ELEVE"))
+    ap.add_argument("--nbest", type=int, default=16)
+    ap.add_argument("--prune-history", default="both", choices=["both", "true", "false"])
+    a = ap.parse_args()
+    if a.student_dir and not a.lm_general:
+        ap.error("--student-dir : le rescorage N-best demande un LM (--lm-general)")
+
+    if a.out.exists():
+        shutil.rmtree(a.out)
+    a.out.mkdir(parents=True)
+    copy = lambda src, name: shutil.copy(src, a.out / name) and name  # noqa: E731
+    cfg = {"model": copy(a.model_dir / "model.int8.onnx", "model.int8.onnx"),
+           "vocab": copy(a.model_dir / "vocab.json", "vocab.json"),
+           "frontend": "raw", "max_chunk_s": a.max_chunk_s, "decoder": {"type": "greedy"}}
+    if a.lm_general:
+        lm = {"general": {"path": copy(a.lm_general, "lm_general.bin"), "alpha": a.alpha, "beta": a.beta}}
+        if a.unigrams_general:
+            lm["general"]["unigrams"] = copy(a.unigrams_general, "unigrams_general.txt")
+        if a.lm_bible:
+            lm["bible"] = {"path": copy(a.lm_bible, "lm_bible.bin"),
+                           "alpha": a.alpha_bible if a.alpha_bible is not None else a.alpha,
+                           "beta": a.beta_bible if a.beta_bible is not None else a.beta}
+            if a.unigrams_bible:
+                lm["bible"]["unigrams"] = copy(a.unigrams_bible, "unigrams_bible.txt")
+        cfg["decoder"] = {"type": "pyctcdecode", "beam": a.beam, "lm": lm}
+    if a.router:
+        cfg["router"] = {"weights": copy(a.router, "router.json")}
+    if a.student_dir:
+        cfg["student"] = {"model": copy(a.student_dir / "model.int8.onnx", "student.int8.onnx"),
+                          "tokens": copy(a.student_dir / "tokens.txt", "student_tokens.txt"), "frontend": "fbank"}
+        ph = {"true": True, "false": False}.get(a.prune_history, a.prune_history)
+        cfg["decoder"]["rescore"] = {"nbest": a.nbest, "weights": a.rescore_weights, "prune_history": ph}
+    (a.out / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
+
+    files = {f.name: {"bytes": f.stat().st_size, "sha256": sha256(f)} for f in sorted(a.out.iterdir())}
+    total = sum(v["bytes"] for v in files.values())
+    (a.out / "MANIFEST.json").write_text(json.dumps({"total_mb": round(total / 1e6, 1), "files": files}, indent=1),
+                                         encoding="utf-8")
+    print(f"{a.out} : {len(files)} fichiers, {total / 1e6:.1f} Mo (limite 1000 Mo)")
+
+
+if __name__ == "__main__":
+    main()

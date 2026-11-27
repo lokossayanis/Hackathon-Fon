@@ -24,6 +24,7 @@ from syllabify import syllabify, tonal_target  # noqa: E402
 
 SOURCES = {"reliable": "Train_reliable.csv", "uncertain": "Train_uncertain.csv", "religious": "Train_religious.csv"}
 SAMPLE_RATE = 16_000
+DEFAULT_VAL_BOOK = "JDG"  # livre biblique retiré du train pour val_bible
 
 
 @dataclass
@@ -77,8 +78,11 @@ def check_wav(path: Path) -> str | None:
     return None
 
 
-def build_splits(data_dir: Path, val_book: str = "JDG", max_train_duration: float = 25.0) -> tuple[dict, dict]:
-    """Renvoie (splits, stats). Les extraits > max_train_duration sont exclus du train seulement."""
+def build_splits(data_dir: Path, val_book: str = DEFAULT_VAL_BOOK, max_train_duration: float = 25.0,
+                 max_chars_per_s: float = 30.0) -> tuple[dict, dict]:
+    """Renvoie (splits, stats). Exclus du train seulement : texte vide, durée > max_train_duration, ou débit
+    > max_chars_per_s caractères (NFD) par seconde. Ce dernier cas est une transcription fausse ou un audio tronqué
+    (ex. bib_013007 : 70 symboles en 0,58 s) : la perte CTC y est infinie et met des NaN dans les poids en bf16."""
     reliable = load_source(data_dir, "reliable")
     religious = load_source(data_dir, "religious")
     uncertain = load_source(data_dir, "uncertain")
@@ -92,7 +96,8 @@ def build_splits(data_dir: Path, val_book: str = "JDG", max_train_duration: floa
     val_bible = [u for u in religious if u.extra["book"] == val_book]
     train_all = [u for u in reliable if not is_val(u)] + [u for u in religious if u.extra["book"] != val_book]
 
-    keep = lambda u: u.target.strip() and u.duration <= max_train_duration  # noqa: E731
+    keep = lambda u: (u.target.strip() and u.duration <= max_train_duration  # noqa: E731
+                      and len(u.target) <= max_chars_per_s * max(u.duration, 1e-3))
     train = [u for u in train_all if keep(u)]
     train_unc = [u for u in uncertain if keep(u)]
 
@@ -107,7 +112,7 @@ def build_splits(data_dir: Path, val_book: str = "JDG", max_train_duration: floa
     stats["excluded"] = {
         "train": _stats([u for u in train_all if not keep(u)]),
         "train_uncertain": _stats([u for u in uncertain if not keep(u)]),
-        "rule": f"texte vide ou durée > {max_train_duration} s",
+        "rule": f"texte vide, durée > {max_train_duration} s ou débit > {max_chars_per_s} caractères/s",
     }
     stats["val_book"] = val_book
     return splits, stats

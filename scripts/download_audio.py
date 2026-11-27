@@ -4,10 +4,10 @@ Bibliothèque standard uniquement : marche en local comme sur Kaggle.
 
     python scripts/download_audio.py --parts test reliable --dest data
     python scripts/download_audio.py --parts all --dest /kaggle/temp/fongbe
-    python scripts/download_audio.py --parts reliable uncertain --only data/manifests/ab9/*.jsonl
+    python scripts/download_audio.py --parts uncertain --only uncertain_used.jsonl --dest /tmp/fongbe
 
 `--only` (manifestes JSONL ou CSV avec une colonne `audio_path`) : n'extrait que ces fichiers, et arrête de
-télécharger dès qu'ils sont tous présents. Pratique sur un laptop : l'A/B de l'issue #9 tient en ~6 Go.
+télécharger dès qu'ils sont tous présents (sous-ensemble de l'incertain qui tient sur le disque, #13).
 
 Parties : test, reliable, religious, uncertain (ou all). Les archives déjà extraites sont sautées,
 chaque archive est supprimée après extraction pour ne pas occuper deux fois l'espace.
@@ -18,10 +18,12 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import http.client
 import json
 import shutil
 import sys
 import tarfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -59,8 +61,20 @@ def md5sum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download(url: str, target: Path, size: int) -> None:
-    """Téléchargement reprenable (en-tête Range) avec progression."""
+def download(url: str, target: Path, size: int, attempts: int = 30) -> None:
+    """Téléchargement reprenable : en cas de coupure ou de timeout, on reprend où on en était (en-tête Range)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_once(url, target, size)
+        except (OSError, http.client.HTTPException) as e:   # TimeoutError, ConnectionResetError, IncompleteRead…
+            if attempt == attempts:
+                raise
+            wait = min(60, 5 * attempt)
+            print(f"\n  coupure ({type(e).__name__}: {e}), reprise dans {wait} s ({attempt}/{attempts})", flush=True)
+            time.sleep(wait)
+
+
+def _download_once(url: str, target: Path, size: int) -> None:
     done = target.stat().st_size if target.exists() else 0
     if done == size:
         return
