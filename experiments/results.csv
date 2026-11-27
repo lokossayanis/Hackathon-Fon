@@ -2,3 +2,12 @@ date,name,author,model,data,seed,val_general_wer,val_bible_wer,val_mix_wer,val_g
 2026-11-22,ref-sans-tons,yanis,oracle,val,0,0.4529,0.4576,0.4544,0.4549,0.4555,0.0000,,,,"Référence : texte exact sans aucun ton. Donne l'enjeu des tons (~45 pts)."
 2026-11-24,w2vbert-baseline-7k,yanis,w2v-bert-2.0,reliable,42,0.1514,0.1937,0.1650,0.1528,0.0624,0.1040,,,4.2862,"Kaggle T4, 7000 steps, greedy, fp16 GPU, sans Bible"
 2026-11-24,omni300m-zeroshot,yanis,omniasr-ctc-300m-v2,none,42,0.7446,0.5365,0.6777,0.7420,0.4684,0.4917,,,,"Sans fine-tuning, tête réduite à 36 symboles (lignes pré-entraînées)"
+2026-11-25,ab9-A_fiable-s42,darel,omniasr-ctc-300m-v2,A_fiable,42,0.2295,0.2435,0.2340,0.2301,0.0902,0.1605,,,,steps=3000 freeze=0 bs=80.0s issue #9
+2026-11-25,ab9-B_incertain-s42,darel,omniasr-ctc-300m-v2,B_incertain,42,0.2533,0.2418,0.2496,0.2550,0.1005,0.1745,,,,steps=3000 freeze=0 bs=80.0s issue #9
+2026-11-26,ab9-C_incertain_masque-s42,darel,omniasr-ctc-300m-v2,C_incertain_masque,42,0.2890,0.2632,0.2807,0.2954,0.1408,0.1764,,,,steps=3000 freeze=0 bs=80.0s issue #9
+2026-11-26,ab9-B_incertain-6k-s42,darel,omniasr-ctc-300m-v2,B_incertain,42,0.2254,0.2315,0.2274,0.2249,0.0864,0.1558,,,,"steps=6000 freeze=0 bs=80.0s issue #9, exposition au fiable égale à A"
+2026-11-26,ab9-D_aux03-6k-s42,darel,omniasr-ctc-300m-v2,B_incertain,42,0.2248,0.2374,0.2288,0.2244,0.0927,0.1530,,,,"steps=6000 freeze=0 bs=80.0s issue #14, tête sans tons 0.3, tonale sur fiable seul"
+2026-11-26,ab9-A_fiable-6k-s42,darel,omniasr-ctc-300m-v2,A_fiable,42,0.2037,0.2368,0.2143,0.2035,0.0796,0.1438,,,,"steps=6000 freeze=0 bs=80.0s issue #9, témoin : A à 6000 steps (même calcul que B-6k et D)"
+2026-11-26,ab9-E_reetiquete-A6k-6k-s42,darel,omniasr-ctc-300m-v2,E_incertain_reetiquete,42,0.2216,0.2281,0.2237,0.2210,0.0847,0.1561,,,,"steps=6000 freeze=0 bs=80.0s issue #13, incertain aux tons ré-étiquetés par A-6k (segments imposés), sans filtrage"
+2026-11-26,ab9-E20_reetiquete-part20-6k-s42,darel,omniasr-ctc-300m-v2,E_incertain_reetiquete,42,0.2085,0.2332,0.2165,0.2088,0.0821,0.1469,,,,"steps=6000 freeze=0 bs=80.0s issue #13/#14, incertain ré-étiqueté par A-6k, tiré à 20 % de l'audio par époque"
+2026-11-26,ab9-D20_aux03-part20-6k-s42,darel,omniasr-ctc-300m-v2,B_incertain,42,0.2106,0.2373,0.2192,0.2107,0.0849,0.1458,,,,"steps=6000 freeze=0 bs=80.0s issue #14, tête sans tons 0.3, incertain tiré à 20 % de l'audio par époque"
