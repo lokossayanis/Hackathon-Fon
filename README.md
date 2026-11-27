@@ -90,6 +90,13 @@ Les prédictions à évaluer : CSV `id, transcription`, texte **brut tonalisé**
 est `val_mix` (68 % général + 32 % Bible, comme le test). Chaque expérience est loggée dans
 [`experiments/results.csv`](experiments/README.md).
 
+## Décodage avec LM (#10, #20)
+
+Corpus, LM KenLM et réglage : [docs/LM.md](docs/LM.md) et [docs/REGLAGE_DECODAGE.md](docs/REGLAGE_DECODAGE.md).
+Les log-probabilités CTC du modèle fine-tuné (validation + test) sortent du notebook
+[`notebooks/kaggle_logits/`](notebooks/kaggle_logits/) (`val_logprobs.npz`, `test_logprobs.npz`, `fongbe_vocab.json`,
+blank = 0) et se passent à `scripts/decode/tune_decoding.py`.
+
 ## Commandes utiles
 
 ```bash

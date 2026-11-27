@@ -4,10 +4,11 @@
     python scripts/export/build_system.py --model-dir runs/export_omni --out system \
         --lm-general data/lm/models/general.words.4gram.bin --unigrams-general data/lm/general.unigrams.txt \
         --lm-bible data/lm/models/bible.words.4gram.bin --unigrams-bible data/lm/bible.unigrams.txt \
-        --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32]
+        --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32] \
+        [--student-dir data/student/onnx/eleve_zipformer_int8 --rescore-weights 1 0.5 --prune-history both]
 
 `--model-dir` est la sortie de `export_omni.py` (model.int8.onnx + vocab.json). Sans LM : décodage glouton. Sans
-`--router` : tout passe par le LM général. Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
+`--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19). Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
 (taille et SHA-256 de chaque fichier : la taille totale est celle comptée par measure_frugality).
 """
 import argparse
@@ -36,7 +37,13 @@ def main():
     ap.add_argument("--alpha-bible", type=float); ap.add_argument("--beta-bible", type=float)
     ap.add_argument("--beam", type=int, default=32)
     ap.add_argument("--max-chunk-s", type=float, default=25.0)
+    ap.add_argument("--student-dir", type=Path, help="élève ONNX (#15) : model.int8.onnx + tokens.txt, pour le rescorage")
+    ap.add_argument("--rescore-weights", type=float, nargs=2, default=[1.0, 0.5], metavar=("PROF", "ELEVE"))
+    ap.add_argument("--nbest", type=int, default=16)
+    ap.add_argument("--prune-history", default="both", choices=["both", "true", "false"])
     a = ap.parse_args()
+    if a.student_dir and not a.lm_general:
+        ap.error("--student-dir : le rescorage N-best demande un LM (--lm-general)")
 
     if a.out.exists():
         shutil.rmtree(a.out)
@@ -58,6 +65,11 @@ def main():
         cfg["decoder"] = {"type": "pyctcdecode", "beam": a.beam, "lm": lm}
     if a.router:
         cfg["router"] = {"weights": copy(a.router, "router.json")}
+    if a.student_dir:
+        cfg["student"] = {"model": copy(a.student_dir / "model.int8.onnx", "student.int8.onnx"),
+                          "tokens": copy(a.student_dir / "tokens.txt", "student_tokens.txt"), "frontend": "fbank"}
+        ph = {"true": True, "false": False}.get(a.prune_history, a.prune_history)
+        cfg["decoder"]["rescore"] = {"nbest": a.nbest, "weights": a.rescore_weights, "prune_history": ph}
     (a.out / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
 
     files = {f.name: {"bytes": f.stat().st_size, "sha256": sha256(f)} for f in sorted(a.out.iterdir())}

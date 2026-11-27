@@ -11,8 +11,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import torch
-
 BLANK = "<blank>"
 
 
@@ -31,6 +29,7 @@ def load_vocab(path: Path) -> list[str]:
 
 def _ctc_head(model: torch.nn.Module) -> tuple[torch.nn.Module, str, torch.nn.Linear]:
     """Le Linear de sortie (out_features == vocab_size), avec son parent et son nom d'attribut."""
+    import torch   # importé ici : le décodage / l'évaluation n'ont pas besoin de torch
     size = model.config.vocab_size
     for name, module in model.named_modules():
         for child_name, child in module.named_children():
@@ -41,6 +40,7 @@ def _ctc_head(model: torch.nn.Module) -> tuple[torch.nn.Module, str, torch.nn.Li
 
 def shrink_ctc_head(model: torch.nn.Module, omni_vocab: dict[str, int], vocab: list[str]) -> dict:
     """Remplace la tête CTC par une tête sur `vocab`, initialisée depuis les lignes pré-entraînées."""
+    import torch
     parent, attr, head = _ctc_head(model)
     blank_id = getattr(model.config, "blank_token_id", 0)   # <s> (id 0) chez Omnilingual, pas <pad>
     rows, missing = [], []

@@ -10,4 +10,5 @@ pyctcdecode==0.5.0
 pygtrie==2.6.2
 hypothesis==6.170.17
 sortedcontainers==2.4.0
+kaldi-native-fbank==1.23.3
 kenlm @ https://github.com/kpu/kenlm/archive/4cb443e60b7bf2c0ddf3c745378f76cb59e254e5.zip
