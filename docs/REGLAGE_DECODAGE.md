@@ -107,6 +107,29 @@ int8 355,2 Mo (décodage glouton identique sur 5 des 8 extraits de contrôle), �
 - Hypothèses proposées aussi par l'élève (`tune_rescore.py --student-beams`) : l'oracle passe de 6,60 % à 5,61 %, mais
   le choix ne suit pas (validation croisée 9,32 % contre 9,31 %). Non retenu.
 
+## Système livré avec la moyenne des poids #34 et l'élève avg41-60
+
+Professeur : moyenne uniforme des runs 1 et 2 du #34 (`model.safetensors` sha256 `e064dd29…`), exporté par
+`export_omni.py` : int8 355,2 Mo, décodage glouton identique sur 6 des 8 extraits de contrôle. Élève : Zipformer
+avg41-60 int8 (#15). LM reconstruits à l'identique (`build_corpus.py` puis `build_lm.py --orders 4`, KenLM `4cb443e`).
+Poids du rescorage revérifiés avec `tune_rescore.py` : on garde 1 / 0,5.
+
+| Mesure | val_general | val_bible | val_mix |
+|---|---|---|---|
+| Validation complète, log-probs fp32, rescorage 1 / 0,5 | 11,92 % | 3,22 % | **9,12 %** |
+| idem, poids réglés par split (validation croisée) | 11,96 % | 3,18 % | 9,14 % |
+| 1 500 extraits, chaîne fp32 (professeur + élève) | 12,42 % | 3,05 % | 9,41 % |
+| **1 500 extraits, chaîne int8 de `infer.py`** | 12,54 % | 3,03 % | **9,48 %** |
+
+- Gain de l'élève avg41-60 : 9,22 % → 9,12 % en fp32 (ancien élève, poids 0,7 / 0,3 de `submission_from_logprobs.py`).
+- L'int8 coûte 0,07 point sur les 1 500 extraits (1 306 transcriptions identiques sur 1 500) ; l'export précédent en
+  gagnait 0,03 : c'est l'ordre du bruit. Estimation pour la chaîne livrée sur toute la validation : ≈ 9,2 %.
+- `check_offline.sh` sur 296 extraits de validation : hors ligne ✓, déterministe ✓, **387,3 Mo, RTF 0,216, RAM 0,875 Go**.
+- Attention aux conventions de poids : `submission_from_logprobs.py --student-weight w` donne (1 − w) au professeur et
+  w à l'élève ; `infer.py` (`decoder.rescore.weights`) et `tune_rescore.py` prennent deux poids indépendants. Le
+  « 0,3 » de Yanis correspond à 0,7 / 0,3 ; le système livré utilise 1 / 0,5.
+- Sur ce laptop (15 Go), l'export ONNX du 300M dépasse 4 Go de RAM : le lancer avec au moins 6,5 Go libres.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le

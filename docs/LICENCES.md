@@ -11,14 +11,14 @@ licence : statut ❓ et on ne l'utilise pas tant que ce n'est pas tranché.
 Statuts : ✅ autorisé · ❌ interdit · ❓ à vérifier. Licences vérifiées le 2026-11-24 (API Hugging Face `cardData.license`,
 PyPI, GitHub).
 
-## Système livré : inventaire (au 2026-11-26)
+## Système livré : inventaire (au 2026-11-28)
 
 Tout ce que contient `system/` (`build_system.py`, #19) et ce dont il vient :
 
 | Fichier | Contenu | Origine | Licence |
 |---|---|---|---|
-| `model.int8.onnx` | Professeur : Omnilingual CTC-300M fine-tuné (#7), export int8 | Poids de départ [hf-audio/omniasr-ctc-300m-v2](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2), fine-tuning sur les données du concours | Apache-2.0 (modèle de départ) |
-| `student.int8.onnx`, `student_tokens.txt` | Élève Zipformer2 small CTC (#15), export int8 | Entraîné **de zéro** sur les données du concours (aucun poids externe) ; code d'architecture icefall | Code Apache-2.0 (icefall) |
+| `model.int8.onnx` | Professeur : moyenne des poids de deux fine-tunings Omnilingual CTC-300M avec augmentation (#34, runs 1 et 2), export int8 | Poids de départ [hf-audio/omniasr-ctc-300m-v2](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2), fine-tuning sur les données du concours | Apache-2.0 (modèle de départ) |
+| `student.int8.onnx`, `student_tokens.txt` | Élève Zipformer2 small CTC (#15), moyenne des epochs 41-60, export int8 | Entraîné **de zéro** sur les données du concours (aucun poids externe) ; code d'architecture icefall | Code Apache-2.0 (icefall) |
 | `lm_general.bin`, `lm_bible.bin`, `unigrams_*.txt` | LM KenLM 4-grammes mots (#10, #16) | Texte des CSV du concours uniquement (Bible : `Train_religious.csv`) | Données du concours (CC-BY-SA-4.0 + règlement) |
 | `router.json` | Détecteur du lecteur biblique (#16) | Appris sur les données du concours | idem |
 | `vocab.json`, `config.json` | Vocabulaire CTC, réglages | Nos fichiers | — |
@@ -96,4 +96,5 @@ Debian sous leurs licences libres respectives.
 - Retirer les lignes des ressources finalement non utilisées dans le système livré (ou les marquer « non livré »).
 - Ajouter les attributions exigées (CC-BY-4.0 : Parakeet si utilisé ; CC-BY-SA-4.0 : données).
 - ~~Figer les versions exactes dans le Dockerfile (#21)~~ : fait (`requirements-infer.txt` + digest de l'image de base).
-- Mettre à jour l'inventaire du système livré si le professeur ou l'élève changent (#12, #34, distillation #15).
+- Mettre à jour l'inventaire du système livré si le professeur ou l'élève changent (#12, #34, distillation #15). Fait le
+  2026-11-28 pour la moyenne des poids #34 et l'élève avg41-60 ; à refaire avec le professeur final.
