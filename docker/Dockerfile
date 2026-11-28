@@ -22,8 +22,7 @@ RUN apt-get update \
 
 COPY infer.py .
 COPY official/syllabify.py official/
-# features.py (fbank de l'élève) arrive avec la PR #28 : l'ajouter ici quand elle est fusionnée
-COPY src/fongbe_asr/__init__.py src/fongbe_asr/router.py src/fongbe_asr/rescore.py src/fongbe_asr/
+COPY src/fongbe_asr/__init__.py src/fongbe_asr/router.py src/fongbe_asr/rescore.py src/fongbe_asr/features.py src/fongbe_asr/
 COPY system/ system/
 
 ENTRYPOINT ["python", "infer.py", "--config", "system/config.json"]

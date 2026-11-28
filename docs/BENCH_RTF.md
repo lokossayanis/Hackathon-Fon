@@ -21,9 +21,32 @@ Le contenu n'influe pas sur le coût d'un encodeur CTC.
 | w2v-BERT 2.0 complet (24) | *extrapolé* | ≈ 810 Mo | ≈ 0,47 | ≈ 0,93 | ≈ 3,6 Go | ❌ RAM, RTF limite |
 | Zipformer small CTC | sherpa-onnx (réels) | 63 Mo | **0,025** | 0,043 | 0,45 Go | ✅ conforme |
 | FastConformer 110M CTC | sherpa-onnx Parakeet (réels) | 132 Mo | **0,030** | 0,038 | 0,45 Go | ✅ conforme |
-| Omnilingual CTC-1B | — | 1 032 Mo (int8) | — | — | — | ❌ taille seule > 1 000 Mo |
+| Omnilingual CTC-1B | sherpa-onnx | 1 032 Mo (int8) | — | — | — | ❌ tel quel ; voir « Omnilingual 1B » ci-dessous |
 
 Projection sur le test complet (21,8 h) : Omnilingual-300M ≈ 7,3 h, XLS-R ≈ 4,3 h, FastConformer ≈ 0,7 h.
+
+## Omnilingual 1B : faisable avec des réglages, sans marge (#7, 27/11)
+
+`scripts/bench/bench_omni_scaling.py` : architecture `hf-audio/omniasr-ctc-1b-v2` (48 couches de 1 280) à poids
+aléatoires, exportée avec 8 et 16 couches puis extrapolée à 48 (taille, RTF et RAM sont affines en nombre de couches).
+Mêmes réglages d'ONNX Runtime qu'`infer.py`, 1 cœur. Contrôle : le 300M ainsi mesuré redonne la RTF (0,20 à 0,25) et la
+taille (354 Mo) du système livré, et 0,95 Go de RAM pour le vrai professeur #34 sur un morceau de 25 s.
+
+| 1B, 48 couches (extrapolé) | Taille | RTF | RAM (morceau 25 s) | RAM (morceau 15 s) |
+|---|---|---|---|---|
+| int8 (MatMul) | 1 016 Mo ❌ | 0,58 | 2,47 Go ❌ | — |
+| int8 + convolution de positions en int8 | 976 Mo | 0,54 | 2,44 Go ❌ | — |
+| **idem + `session.disable_prepacking`** | **976 Mo** | 0,65 (20 s) / **0,57** (15 s) | 1,56 Go | **1,36 Go** |
+| int4 par blocs (MatMulNBits), pour comparaison | 661 Mo | **1,07** ❌ | — | — |
+
+- **L'int4 est deux fois plus lent que l'int8** sur ce processeur : il ne sert qu'à gagner quelques Mo sur 1 ou 2 couches.
+- La convolution de positions (13 M paramètres, en fp32 sinon) se quantifie sans coût de RAM ; les convolutions du
+  front-end, si on les quantifie aussi, ralentissent beaucoup (RTF × 1,7 sur 8 couches).
+- ONNX Runtime garde par défaut une copie pré-emballée des poids int8 : `disable_prepacking` retire environ
+  0,7 × la taille des poids de la RAM (300M : 1,17 → 0,92 Go), pour 8 % de vitesse en moins.
+- **Système complet estimé** (professeur 1B + élève + LM + routeur), morceaux de 15 s : RTF ≈ 0,6, RAM ≈ 1,6 Go,
+  **taille ≈ 1 008 Mo : 8 Mo de trop**. Il faut retirer l'élève (≈ 982 Mo) ou passer 2 couches en int4 (≈ 993 Mo).
+- À vérifier sur le vrai modèle fine-tuné : parité int8, et RAM/RTF avec `measure_frugality` (marges faibles).
 
 ## Ce qu'on en retient
 

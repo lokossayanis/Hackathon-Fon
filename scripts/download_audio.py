@@ -1,4 +1,11 @@
-"""Télécharge, vérifie (MD5) et extrait l'audio du concours depuis le bucket public des organisateurs.
+"""Télécharge, vérifie (MD5 ou SHA-256) et extrait l'audio du concours.
+
+Deux sources officielles, choisies automatiquement (`--source auto`) :
+  - le bucket public des organisateurs (https://storage.googleapis.com/fongbe/) ;
+  - s'il refuse l'accès (403, fermé le 27/11), le dataset Hugging Face du concours
+    `JaimeMaLangue/JML-Hackathon-fon-asr-data` (accès « gated » : accepter les conditions une fois sur sa page).
+    Il faut un token HF : variable HF_TOKEN, fichier ~/.cache/huggingface/token (`hf auth login`), ou secret
+    Kaggle nommé HF_TOKEN (Add-ons → Secrets dans le notebook). Le token n'est jamais affiché.
 
 Bibliothèque standard uniquement : marche en local comme sur Kaggle.
 
@@ -24,11 +31,15 @@ import shutil
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BUCKET = "https://storage.googleapis.com/fongbe/"
+HF_REPO = "JaimeMaLangue/JML-Hackathon-fon-asr-data"
+HF_API = f"https://huggingface.co/api/datasets/{HF_REPO}/tree/main"
+HF_FILES = f"https://huggingface.co/datasets/{HF_REPO}/resolve/main/"
 PREFIXES = {
     "test": "audio_test_",
     "reliable": "audio_train_reliable_",
@@ -49,8 +60,66 @@ def list_bucket() -> list[dict]:
             "key": fields["Key"],
             "size": int(fields["Size"]),
             "md5": (fields.get("ETag") or "").strip('"'),
+            "url": BUCKET + fields["Key"],
         })
     return files
+
+
+def hf_token() -> str | None:
+    """Token HF : variable d'environnement, puis cache de `hf auth login`, puis secret Kaggle « HF_TOKEN »."""
+    import os
+    for var in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        if os.environ.get(var):
+            return os.environ[var].strip()
+    cached = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "token"
+    if cached.exists():
+        return cached.read_text().strip()
+    try:
+        from kaggle_secrets import UserSecretsClient  # disponible seulement dans un notebook Kaggle
+        return UserSecretsClient().get_secret("HF_TOKEN").strip()
+    except Exception:
+        return None
+
+
+def list_hf(token: str) -> list[dict]:
+    request = urllib.request.Request(HF_API, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=60) as resp:
+        entries = json.loads(resp.read())
+    files = []
+    for e in entries:
+        if e.get("type") != "file" or not e["path"].endswith(".tar"):
+            continue
+        lfs = e.get("lfs") or {}
+        files.append({"key": e["path"], "size": int(lfs.get("size") or e["size"]),
+                      "sha256": lfs.get("oid", ""), "url": HF_FILES + e["path"]})
+    return files
+
+
+def list_sources(source: str) -> tuple[list[dict], dict]:
+    """(archives, en-têtes HTTP) depuis le bucket, ou depuis Hugging Face si le bucket refuse l'accès."""
+    if source in ("auto", "gcs"):
+        try:
+            return list_bucket(), {}
+        except urllib.error.HTTPError as e:
+            if source == "gcs":
+                raise
+            print(f"Bucket des organisateurs inaccessible (HTTP {e.code}) : bascule sur Hugging Face ({HF_REPO})")
+    token = hf_token()
+    if not token:
+        sys.exit("Pas de token Hugging Face : `hf auth login`, variable HF_TOKEN, ou secret Kaggle HF_TOKEN.")
+    try:
+        return list_hf(token), {"Authorization": f"Bearer {token}"}
+    except urllib.error.HTTPError as e:
+        sys.exit(f"Hugging Face refuse l'accès (HTTP {e.code}) : accepter les conditions sur "
+                 f"https://huggingface.co/datasets/{HF_REPO} avec le compte du token.")
+
+
+def sha256sum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 22), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def md5sum(path: Path) -> str:
@@ -61,11 +130,14 @@ def md5sum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download(url: str, target: Path, size: int, attempts: int = 30) -> None:
+def download(url: str, target: Path, size: int, attempts: int = 30, headers: dict | None = None) -> None:
     """Téléchargement reprenable : en cas de coupure ou de timeout, on reprend où on en était (en-tête Range)."""
     for attempt in range(1, attempts + 1):
         try:
-            return _download_once(url, target, size)
+            return _download_once(url, target, size, headers or {})
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404):          # accès refusé : inutile d'insister
+                raise
         except (OSError, http.client.HTTPException) as e:   # TimeoutError, ConnectionResetError, IncompleteRead…
             if attempt == attempts:
                 raise
@@ -74,14 +146,14 @@ def download(url: str, target: Path, size: int, attempts: int = 30) -> None:
             time.sleep(wait)
 
 
-def _download_once(url: str, target: Path, size: int) -> None:
+def _download_once(url: str, target: Path, size: int, headers: dict) -> None:
     done = target.stat().st_size if target.exists() else 0
     if done == size:
         return
     if done > size:
         target.unlink()
         done = 0
-    request = urllib.request.Request(url, headers={"Range": f"bytes={done}-"} if done else {})
+    request = urllib.request.Request(url, headers={**headers, **({"Range": f"bytes={done}-"} if done else {})})
     with urllib.request.urlopen(request, timeout=120) as resp, target.open("ab" if done else "wb") as out:
         if done and resp.status != 206:  # le serveur ignore Range : on repart de zéro
             out.seek(0)
@@ -122,12 +194,15 @@ def main() -> int:
     parser.add_argument("--dest", type=Path, default=Path("data"))
     parser.add_argument("--keep-tar", action="store_true", help="ne pas supprimer les archives après extraction")
     parser.add_argument("--only", nargs="+", type=Path, help="manifestes : n'extraire que leurs fichiers audio")
+    parser.add_argument("--source", choices=["auto", "gcs", "hf"], default="auto",
+                        help="auto : bucket des organisateurs, Hugging Face s'il refuse l'accès")
     args = parser.parse_args()
     wanted = read_wanted(args.only) if args.only else None
 
     parts = list(PREFIXES) if "all" in args.parts else args.parts
     prefixes = tuple(PREFIXES[p] for p in parts)
-    files = [f for f in list_bucket() if f["key"].startswith(prefixes)]
+    all_files, headers = list_sources(args.source)
+    files = sorted((f for f in all_files if f["key"].startswith(prefixes)), key=lambda f: f["key"])
     total = sum(f["size"] for f in files)
     args.dest.mkdir(parents=True, exist_ok=True)
 
@@ -152,9 +227,15 @@ def main() -> int:
             print(f"✓ {f['key']} déjà extrait")
             continue
         tar_path = args.dest / f["key"]
-        download(BUCKET + f["key"], tar_path, f["size"])
-        if f["md5"] and md5sum(tar_path) != f["md5"]:
-            print(f"✗ {f['key']} : MD5 incorrect, archive supprimée (relancer)", file=sys.stderr)
+        try:
+            download(f["url"], tar_path, f["size"], headers=headers)
+        except urllib.error.HTTPError as e:
+            hint = (f" : accepter les conditions sur https://huggingface.co/datasets/{HF_REPO} avec le compte du token"
+                    if headers else "")
+            sys.exit(f"✗ {f['key']} : accès refusé (HTTP {e.code}){hint}")
+        bad = (f.get("md5") and md5sum(tar_path) != f["md5"]) or (f.get("sha256") and sha256sum(tar_path) != f["sha256"])
+        if bad:
+            print(f"✗ {f['key']} : somme de contrôle incorrecte, archive supprimée (relancer)", file=sys.stderr)
             tar_path.unlink()
             failures.append(f["key"])
             continue
