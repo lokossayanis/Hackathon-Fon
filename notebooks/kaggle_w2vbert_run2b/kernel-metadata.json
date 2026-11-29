@@ -1,0 +1,19 @@
+{
+  "id": "KAGGLE_USER_DAREL/fongbe-w2vbert-run2b",
+  "title": "fongbe-w2vbert-run2b",
+  "code_file": "w2vbert_run2b.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lokossayanis/fongbe-w2vbert-aug"
+  ]
+}

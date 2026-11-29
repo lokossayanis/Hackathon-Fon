@@ -82,7 +82,7 @@ reconnaître la bonne hypothèse quand les deux modèles divergent. Seul le rout
 ### C. 2ᵉ run du w2v-BERT + moyenne des poids
 
 Même recette que pour le 300M (run 2 −0,3 point, moyenne −0,09 de plus). Le run 2a sert aussi de témoin au pari A.
-Moyennes testées : {1, 2a} et {1, 2a, 2b} (si 2b n'utilise pas le test, il peut entrer dans la moyenne).
+Moyenne testée : {1, 2a}. Le run 2b a vu l'audio de la validation : une moyenne qui le contient ne se mesure pas honnêtement sur la validation, on ne la retient donc pas.
 
 ### S. Système livré (porte d'entrée de tout le reste)
 

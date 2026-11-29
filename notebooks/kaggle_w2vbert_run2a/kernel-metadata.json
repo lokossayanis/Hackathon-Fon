@@ -1,0 +1,19 @@
+{
+  "id": "lokossayanis/fongbe-w2vbert-run2a",
+  "title": "fongbe-w2vbert-run2a",
+  "code_file": "w2vbert_run2a.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lokossayanis/fongbe-w2vbert-aug"
+  ]
+}
