@@ -1,7 +1,7 @@
 # Plan vers 0,06 (29/11 → 13/12)
 
 **En bref.** On est à **0,0779** sur Zindi (300M + w2v-BERT, #59), et viser 0,06 veut dire −23 %. Les leviers sûrs
-(2ᵉ run du w2v-BERT, routage, meilleur choix entre les hypothèses) mènent vers **0,069-0,072**. Pour descendre vers
+(2ᵉ run du w2v-BERT, routage) mènent vers **0,072-0,075** (mis à jour le 29/11 au soir : le pari B a échoué). Pour descendre vers
 0,06, il faut en plus **adapter les modèles aux 60 voix du test** par auto-apprentissage sur l'audio du test (pari A).
 Ce pari doit être **autorisé par écrit** par les organisateurs, puis **validé par une simulation** sur la validation.
 Le reste du plan tient même si A tombe.
@@ -28,7 +28,7 @@ Chaque pari a son critère, fixé avant de lancer quoi que ce soit.
 | Pari | Quoi | Qui | Coût | Critère fixé d'avance | Gain relatif attendu |
 |---|---|---|---|---|---|
 | **A** | Auto-apprentissage sur l'audio du test : l'ensemble transcrit le test, on garde les extraits sûrs, on réentraîne les deux encodeurs dessus | Yanis (question aux organisateurs, run 2b), puis tout le monde (runs finaux) | simulation 9 h de T4, runs finaux ≈ 15 h | **autorisation écrite** ET simulation : 2b ≤ 2a − 0,5 point en glouton sur le général | 5-15 % |
-| **B** | Mieux combiner les modèles : vote syllabe par syllabe entre les modèles (ROVER), reclassement appris des N-best, MBR sur l'union | Yanis (CPU) | 0 GPU | ≥ 0,15 point de val_mix en validation croisée par voix, ≤ +0,05 de RTF | 3-8 % |
+| **B** | Mieux combiner les modèles : vote syllabe par syllabe entre les modèles (ROVER), reclassement appris des N-best, MBR sur l'union | Yanis (CPU) | 0 GPU | ≥ 0,15 point de val_mix en validation croisée par voix, ≤ +0,05 de RTF | **échoué (29/11)** : −0,02 point au mieux |
 | **C** | w2v-BERT : 2ᵉ run (continuation, seed 45, lr 2e-5, 7 000 steps, exclusions #57) + moyenne des poids | Yanis (run 2a), Charly (moyenne + log-probs) | 9 h de T4 | moyenne ≤ 13,6 % en glouton sur le général ET combinaison ≤ 11,2 % sur le général (validation croisée par voix) | 3-5 % |
 | **D** | Routage : Bible → 300M + élève, général → 300M + w2v-BERT ; poids du LM réglés pour les hypothèses du w2v-BERT | Yanis (CPU) | 0 GPU | Bible ≤ 3,25 %, général inchangé ou mieux | ≈ 1 % |
 | **S** | Système livré à deux encodeurs : export int8 du w2v-BERT, entrées audio en NumPy, routage, `infer.py`, mesures | Raoul (#19) | CPU | ≤ 985 Mo, RTF ≤ 0,8 sur un laptop, RAM ≤ 1,8 Go (marge pour la machine de vérification) | condition de tout le reste |
@@ -65,6 +65,20 @@ Sur le général, la meilleure hypothèse disponible ferait 6,84 %, et on en cho
 
 Tout est mesuré en validation croisée par voix (14 plis), pour ne pas se régler sur 14 voix.
 
+**Résultat (29/11) : critère non atteint, pari abandonné.**
+
+| Méthode | Général | Bible | val_mix |
+|---|---|---|---|
+| Score linéaire (référence) | 11,49 % | 3,31 % | 8,86 % |
+| MBR sur l'union | 11,49 % | 3,25 % | 8,84 % |
+| Consensus syllabe par syllabe | 11,48 % | 3,25 % | 8,84 % |
+| Reclassement appris | 11,52 % | 3,21 % | 8,85 % |
+
+Les probabilités tirées des scores sont trop concentrées sur une seule hypothèse : le MBR et le vote retombent sur le
+même choix que le score linéaire. Les indices disponibles (rangs, distances entre modèles) ne permettent pas de
+reconnaître la bonne hypothèse quand les deux modèles divergent. Seul le routage reste (Bible → 300M + élève,
+3,20 %) : val_mix ≈ 8,82 %.
+
 ### C. 2ᵉ run du w2v-BERT + moyenne des poids
 
 Même recette que pour le 300M (run 2 −0,3 point, moyenne −0,09 de plus). Le run 2a sert aussi de témoin au pari A.
@@ -82,8 +96,8 @@ Moyennes testées : {1, 2a} et {1, 2a, 2b} (si 2b n'utilise pas le test, il peut
 
 | Scénario | Paris | Zindi attendu |
 |---|---|---|
-| Sans A | C + D + B | **0,069-0,072** |
-| Avec A (autorisé et validé) | A + B + C + D | **0,057-0,066**, centre ≈ 0,063 |
+| Sans A | C + D | **0,072-0,075** |
+| Avec A (autorisé et validé) | A + C + D | **0,061-0,069**, centre ≈ 0,065 |
 
 Ce sont des estimations à confirmer par les critères. Le public ne compte que 20 à 30 % du test, avec des voix
 différentes du privé : ±0,003 de bruit d'une soumission à l'autre.
