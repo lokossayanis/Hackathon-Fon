@@ -6,9 +6,15 @@
         --lm-bible data/lm/models/bible.words.4gram.bin --unigrams-bible data/lm/bible.unigrams.txt \
         --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32] \
         [--student-dir data/student/onnx/eleve_zipformer_int8 --rescore-weights 1 0.5 --prune-history both]
+        [--w2vbert-dir runs/export_w2vbert --general-weights 0.75 0.75 --fp16-conv encode_positions]
 
 `--model-dir` est la sortie de `export_omni.py` (model.int8.onnx + vocab.json). Sans LM : décodage glouton. Sans
-`--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19). Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
+`--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19).
+`--w2vbert-dir` (sortie de `export_w2vbert.py`) ajoute le second encodeur sur la route générale seulement (#19, #62) :
+général = union des N-best du 300M et du w2v-BERT, rescorés par LM + 0,75 · CTC 300M + 0,75 · CTC w2v-BERT
+(`--general-weights`) ; Bible = N-best du 300M, rescoré par LM + 1 · CTC 300M + 0,5 · CTC élève (`--rescore-weights`).
+`--fp16-conv encode_positions` stocke en fp16 la convolution de positions du 300M (−16,8 Mo, voir
+`fp16_conv_weights.py`) pour tenir sous les 985 Mo avec les deux encodeurs. Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
 (taille et SHA-256 de chaque fichier : la taille totale est celle comptée par measure_frugality).
 """
 import argparse
@@ -41,15 +47,24 @@ def main():
     ap.add_argument("--rescore-weights", type=float, nargs=2, default=[1.0, 0.5], metavar=("PROF", "ELEVE"))
     ap.add_argument("--nbest", type=int, default=16)
     ap.add_argument("--prune-history", default="both", choices=["both", "true", "false"])
+    ap.add_argument("--w2vbert-dir", type=Path, help="w2v-BERT ONNX (#59) : model.int8.onnx + config.json + vocab.json")
+    ap.add_argument("--general-weights", type=float, nargs=2, default=[0.75, 0.75], metavar=("PROF", "W2V"))
+    ap.add_argument("--fp16-conv", metavar="MOTIF", help="poids de Conv du 300M à stocker en fp16 (ex. encode_positions)")
     a = ap.parse_args()
-    if a.student_dir and not a.lm_general:
-        ap.error("--student-dir : le rescorage N-best demande un LM (--lm-general)")
+    if (a.student_dir or a.w2vbert_dir) and not a.lm_general:
+        ap.error("--student-dir / --w2vbert-dir : le rescorage N-best demande un LM (--lm-general)")
 
     if a.out.exists():
         shutil.rmtree(a.out)
     a.out.mkdir(parents=True)
     copy = lambda src, name: shutil.copy(src, a.out / name) and name  # noqa: E731
-    cfg = {"model": copy(a.model_dir / "model.int8.onnx", "model.int8.onnx"),
+    if a.fp16_conv:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from fp16_conv_weights import convert
+        if not convert(a.model_dir / "model.int8.onnx", a.out / "model.int8.onnx", only=a.fp16_conv):
+            ap.error(f"--fp16-conv {a.fp16_conv} : aucun poids de convolution fp32 ne correspond")
+    cfg = {"model": "model.int8.onnx" if a.fp16_conv else copy(a.model_dir / "model.int8.onnx", "model.int8.onnx"),
            "vocab": copy(a.model_dir / "vocab.json", "vocab.json"),
            "frontend": "raw", "max_chunk_s": a.max_chunk_s, "decoder": {"type": "greedy"}}
     if a.lm_general:
@@ -70,6 +85,20 @@ def main():
                           "tokens": copy(a.student_dir / "tokens.txt", "student_tokens.txt"), "frontend": "fbank"}
         ph = {"true": True, "false": False}.get(a.prune_history, a.prune_history)
         cfg["decoder"]["rescore"] = {"nbest": a.nbest, "weights": a.rescore_weights, "prune_history": ph}
+    if a.w2vbert_dir:
+        wcfg = json.loads((a.w2vbert_dir / "config.json").read_text(encoding="utf-8"))
+        if (a.w2vbert_dir / "vocab.json").read_bytes() != (a.model_dir / "vocab.json").read_bytes():
+            ap.error("--w2vbert-dir : vocabulaire différent de celui du 300M (le rescorage suppose le même ordre)")
+        cfg["w2vbert"] = {"model": copy(a.w2vbert_dir / "model.int8.onnx", "w2vbert.int8.onnx"),
+                          "padding_value": wcfg["padding_value"], "max_chunk_s": wcfg["max_chunk_s"]}
+        ph = {"true": True, "false": False}.get(a.prune_history, a.prune_history)
+        bible = {"nbest_from": ["main"], "weights": {"main": a.rescore_weights[0]}}
+        if a.student_dir:
+            bible["weights"]["student"] = a.rescore_weights[1]
+        cfg["decoder"]["rescore"] = {"nbest": a.nbest, "prune_history": ph, "routes": {
+            "general": {"nbest_from": ["main", "w2vbert"],
+                        "weights": {"main": a.general_weights[0], "w2vbert": a.general_weights[1]}},
+            "bible": bible}}
     (a.out / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
 
     files = {f.name: {"bytes": f.stat().st_size, "sha256": sha256(f)} for f in sorted(a.out.iterdir())}

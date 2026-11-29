@@ -23,6 +23,10 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
   student         optionnel : second modèle CTC pour le rescorage (#15) : {"model": "student.int8.onnx",
                   "tokens": "tokens.txt", "frontend": "fbank"} ; ses colonnes sont remises dans l'ordre de `vocab`
                   (`|` de l'élève = espace)
+  w2vbert         optionnel : second encodeur (w2v-BERT 2.0, #59, `scripts/export/export_w2vbert.py`) :
+                  {"model": "w2vbert.int8.onnx", "padding_value": 1.0, "max_chunk_s": 15.0} ; features NumPy
+                  identiques au SeamlessM4TFeatureExtractor (`fongbe_asr.features.w2vbert_features`), sortie à 25
+                  trames/s sur l'ordre de `vocab`. Il ne tourne que sur les routes qui s'en servent (voir routes)
   decoder.rescore optionnel : {"nbest": 16, "weights": [0.5, 0.5], "prune_history": false} — le beam + LM propose
                   un N-best, chaque hypothèse est rescorée par LM + Σ w · log P_CTC(modèle) (professeur, puis élève)
                   (`fongbe_asr.rescore`). prune_history=true donne le même top-1 que le décodage sans rescorage (meilleur
@@ -30,13 +34,20 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                   "both" réunit les N-best des deux réglages (dédoublonnés) avant le rescorage. val_mix complet
                   (poids 0,5 / 0,5) : sans rescorage 9,86 %, false 9,76 %, true 9,82 %, both 9,69 % ; both avec
                   poids 1 / 0,5 : 9,64 %
+                  Par route (#19, `scripts/decode/combo_two_encoders.py`) : "routes": {"general": {"nbest_from":
+                  ["main", "w2vbert"], "weights": {"main": 0.75, "w2vbert": 0.75}}, "bible": {"nbest_from": ["main"],
+                  "weights": {"main": 1.0, "student": 0.5}}} — chaque modèle de nbest_from fait son propre beam avec le
+                  LM de la route (N-best réunis sans doublons, dans cet ordre), puis
+                  score(h) = LM + Σ weights[m] · log P_CTC(h | m). Seuls les modèles cités pour la route tournent.
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
 import csv
+import gc
 import json
 import os
 import sys
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -154,14 +165,42 @@ class Student:
         return lp[0, : int(lens[0])][:, self.columns].astype(np.float32)
 
 
+class W2VBert:
+    """Second encodeur (w2v-BERT 2.0 fine-tuné, #59) : features NumPy (T, 160) à 50 trames/s + masque → ONNX →
+    log-probs (T', V) à 25 trames/s, colonnes déjà dans l'ordre de `vocab` (vérifié à l'export)."""
+
+    def __init__(self, cfg, base):
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 1
+        so.inter_op_num_threads = 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.enable_cpu_mem_arena = False
+        so.enable_mem_pattern = False
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self.sess = ort.InferenceSession(str(base / cfg["model"]), so, providers=["CPUExecutionProvider"])
+        self.padding_value = float(cfg.get("padding_value", 1.0))
+        self.max_chunk_s = float(cfg.get("max_chunk_s", 15.0))
+
+    def __call__(self, x):
+        from fongbe_asr.features import w2vbert_features
+        feats, mask = w2vbert_features(x, self.padding_value)
+        if len(feats) < 2:
+            return np.zeros((1, self.sess.get_outputs()[0].shape[-1]), np.float32)
+        lp, n = self.sess.run(None, {"input_features": feats[None], "attention_mask": mask[None]})
+        return lp[0, : int(n[0])].astype(np.float32)
+
+
 # ---------------------------------------------------------------- décodage
 
 class Greedy:
     def __init__(self, vocab):
         self.vocab = vocab
 
-    def __call__(self, lp, route=None, extra=()):
-        ids, out, prev = lp.argmax(1), [], -1
+    def needs(self, route):
+        return {"main"}
+
+    def __call__(self, lps, route=None):
+        ids, out, prev = lps["main"].argmax(1), [], -1
         for i in ids:
             if i != prev and i != 0:
                 out.append(self.vocab[i])
@@ -186,24 +225,38 @@ class PyCTC:
                 [""] + vocab[1:], kenlm_model_path=str(base / spec["path"]), unigrams=unigrams,
                 alpha=float(spec.get("alpha", cfg.get("alpha", 0.5))), beta=float(spec.get("beta", cfg.get("beta", 1.0))))
 
-    def __call__(self, lp, route=None, extra=()):
+    def route_spec(self, route):
+        """{"nbest_from": [modèles], "weights": {modèle: poids}} pour la route ; l'ancien format "weights": [w_prof,
+        w_élève] vaut pour toutes les routes avec le N-best du professeur seul."""
+        r = self.rescore
+        if "routes" in r:
+            return r["routes"].get(route or "general", r["routes"].get("general"))
+        return {"nbest_from": ["main"], "weights": dict(zip(["main", "student"], r["weights"]))}
+
+    def needs(self, route):
+        if not self.rescore:
+            return {"main"}
+        spec = self.route_spec(route)
+        return set(spec["nbest_from"]) | {m for m, w in spec["weights"].items() if w}
+
+    def __call__(self, lps, route=None):
         dec = self.decoders.get(route or "general", self.decoders.get("general"))
         if not self.rescore:
-            return dec.decode(lp, beam_width=self.beam)
+            return dec.decode(lps["main"], beam_width=self.beam)
         from fongbe_asr.rescore import rescore
         nbest, mode = int(self.rescore.get("nbest", 16)), self.rescore.get("prune_history", False)
-        if mode == "both":
-            beams, seen = [], set()
-            for ph in (False, True):
-                for b in dec.decode_beams(lp, beam_width=self.beam, prune_history=ph)[:nbest]:
+        spec = self.route_spec(route)
+        modes = (False, True) if mode == "both" else (bool(mode),)
+        beams, seen = [], set()
+        for m in spec["nbest_from"]:                   # chaque modèle propose son N-best (même LM), réunis sans doublons
+            for ph in modes:
+                for b in dec.decode_beams(lps[m], beam_width=self.beam, prune_history=ph)[:nbest]:
                     key = " ".join(b[0].split())
                     if key not in seen:
                         seen.add(key)
                         beams.append(b)
-            nbest = len(beams)
-        else:
-            beams = dec.decode_beams(lp, beam_width=self.beam, prune_history=bool(mode))
-        return rescore(beams, [lp, *extra], self.rescore["weights"], self.index, nbest)
+        models = [m for m, w in spec["weights"].items() if w]
+        return rescore(beams, [lps[m] for m in models], [spec["weights"][m] for m in models], self.index, len(beams))
 
 
 def make_decoder(vocab, cfg, base):
@@ -216,6 +269,17 @@ def make_decoder(vocab, cfg, base):
 
 
 # ---------------------------------------------------------------- principal
+
+def release_memory():
+    """Après la libération d'un modèle : rend au système la mémoire libérée que la glibc garde dans son tas, sinon
+    elle s'ajoute au pic de la passe suivante (mesuré : 1,68 Go au lieu de 1,30 Go pour le w2v-BERT seul)."""
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):                 # pas de glibc (macOS, Windows) : rien à faire
+        pass
+
 
 def main():
     t_start = time.perf_counter()
@@ -232,12 +296,16 @@ def main():
 
     cfg_path = Path(a.config).resolve()
     cfg, base = json.loads(cfg_path.read_text(encoding="utf-8")), cfg_path.parent
-    model = Acoustic(cfg, base)
-    decoder = make_decoder(model.vocab, cfg.get("decoder", {}), base)
-    student = Student(cfg["student"], base, model.vocab) if cfg.get("student") else None
-    weights = cfg.get("decoder", {}).get("rescore", {}).get("weights", [])
-    if student and len(weights) != 2:
+    vocab = json.loads((base / cfg["vocab"]).read_text(encoding="utf-8"))
+    decoder = make_decoder(vocab, cfg.get("decoder", {}), base)
+    rescore_cfg = cfg.get("decoder", {}).get("rescore", {})
+    if cfg.get("student") and "routes" not in rescore_cfg and len(rescore_cfg.get("weights", [])) != 2:
         sys.exit("config : avec un élève, decoder.rescore.weights doit avoir 2 poids (professeur, élève)")
+    present = {k for k in ("student", "w2vbert") if cfg.get(k)}
+    for name in ("general", "bible"):
+        missing = decoder.needs(name) - {"main"} - present
+        if missing:
+            sys.exit(f"config : la route {name} utilise {sorted(missing)}, absent(s) de la config")
     router = None
     if cfg.get("router"):
         from fongbe_asr.router import Router
@@ -246,40 +314,76 @@ def main():
     dump = Path(a.dump_logits) if a.dump_logits else None
     if dump:
         dump.mkdir(parents=True, exist_ok=True)
-        (dump / "vocab.json").write_text(json.dumps(model.vocab, ensure_ascii=False), encoding="utf-8")
+        (dump / "vocab.json").write_text(json.dumps(vocab, ensure_ascii=False), encoding="utf-8")
     with open(a.csv, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "student_s": 0.0, "route_s": 0.0, "decode_s": 0.0,
-          "audio_s": 0.0, "chunks": 0, "routed_bible": 0}
-    out, routes, root = [], [], Path(a.root)
-    for r in rows:
+    st = {"load_s": time.perf_counter() - t_start, "acoustic_s": 0.0, "student_s": 0.0, "w2vbert_s": 0.0,
+          "route_s": 0.0, "decode_s": 0.0, "audio_s": 0.0, "chunks": 0, "routed_bible": 0}
+    empty = np.zeros((1, len(vocab)), np.float32)
+
+    def run_chunks(fn, x, max_s):
+        lps = [fn(p) for p in split_on_silence(x, max_s) if len(p) >= SR // 20]
+        return (np.concatenate(lps) if lps else empty), len(lps)
+
+    # Un seul gros modèle en mémoire à la fois (RAM ≤ 2 Go avec deux encodeurs, #19) : passe 1 = routeur + professeur
+    # (+ élève sur les routes qui l'utilisent), passe 2 = w2v-BERT sur les routes qui l'utilisent, puis décodage. Entre
+    # les passes, les log-probs (fp32, inchangées) attendent sur disque dans un dossier temporaire.
+    tmp = tempfile.TemporaryDirectory(prefix="fongbe_lp_")
+    store, have = Path(tmp.name), [set() for _ in rows]
+
+    def keep(i, k, lp):
+        np.save(store / f"{i}.{k}.npy", lp)
+        have[i].add(k)
+
+    root, routes = Path(a.root), []
+    t0 = time.perf_counter()
+    model = Acoustic(cfg, base)
+    use_student = "student" in present and any("student" in decoder.needs(n) for n in ("general", "bible"))
+    student = Student(cfg["student"], base, vocab) if use_student else None
+    st["load_s"] += time.perf_counter() - t0
+    for i, r in enumerate(rows):
         x = read_wav(root / r["audio_path"])
         st["audio_s"] += len(x) / SR
         t0 = time.perf_counter()
-        chunks = [p for p in split_on_silence(x, max_chunk) if len(p) >= SR // 20]
-        lps = [model(p) for p in chunks]
-        lp = np.concatenate(lps) if lps else np.zeros((1, len(model.vocab)), np.float32)
-        ts = time.perf_counter()
-        extra = ()
-        if student:
-            sl = [student(p) for p in chunks]
-            extra = (np.concatenate(sl) if sl else np.zeros((1, len(model.vocab)), np.float32),)
-        tr = time.perf_counter()
-        st["student_s"] += tr - ts
-        route = router(x) if router else "general"
+        route = router(x) if router else "general"          # d'abord : la route dit quels modèles tourner
         st["routed_bible"] += route == "bible"
-        routes.append((r["id"], route))
+        routes.append(route)
         t1 = time.perf_counter()
-        st["route_s"] += t1 - tr
-        text = " ".join(decoder(lp, route, extra).split())
-        st["acoustic_s"] += ts - t0
-        st["decode_s"] += time.perf_counter() - t1
-        st["chunks"] += len(lps)
+        st["route_s"] += t1 - t0
+        lp, n = run_chunks(model, x, max_chunk)
+        keep(i, "main", lp)
+        st["chunks"] += n
+        t2 = time.perf_counter()
+        st["acoustic_s"] += t2 - t1
+        if student and "student" in decoder.needs(route):
+            keep(i, "student", run_chunks(student, x, max_chunk)[0])
+        st["student_s"] += time.perf_counter() - t2
+    del model, student
+    release_memory()
+
+    todo = [i for i, route in enumerate(routes) if "w2vbert" in decoder.needs(route)]
+    if todo:
+        t0 = time.perf_counter()
+        w2v = W2VBert(cfg["w2vbert"], base)
+        for i in todo:
+            keep(i, "w2vbert", run_chunks(w2v, read_wav(root / rows[i]["audio_path"]), w2v.max_chunk_s)[0])
+        del w2v
+        release_memory()
+        st["w2vbert_s"] += time.perf_counter() - t0
+
+    out = []
+    for i, r in enumerate(rows):
+        lps = {k: np.load(store / f"{i}.{k}.npy") for k in sorted(have[i])}
+        t0 = time.perf_counter()
+        text = " ".join(decoder(lps, routes[i]).split())
+        st["decode_s"] += time.perf_counter() - t0
         if dump:
-            np.save(dump / f"{r['id']}.npy", lp.astype(np.float16))
-            if extra:
-                np.save(dump / f"{r['id']}.student.npy", extra[0].astype(np.float16))
+            np.save(dump / f"{r['id']}.npy", lps["main"].astype(np.float16))
+            for k in ("student", "w2vbert"):
+                if k in lps:
+                    np.save(dump / f"{r['id']}.{k}.npy", lps[k].astype(np.float16))
         out.append((r["id"], text))
+    tmp.cleanup()
 
     with open(a.output, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
@@ -293,10 +397,10 @@ def main():
             w.writerows(out)
     if dump:
         with open(dump / "routes.csv", "w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f); w.writerow(["id", "route"]); w.writerows(routes)
+            w = csv.writer(f); w.writerow(["id", "route"]); w.writerows(zip((r["id"] for r in rows), routes))
     st["total_s"] = time.perf_counter() - t_start
     if st["audio_s"]:
-        for k in ("acoustic", "student", "route", "decode", "total"):
+        for k in ("acoustic", "student", "w2vbert", "route", "decode", "total"):
             st[f"{k}_rtf"] = st[f"{k}_s"] / st["audio_s"]
     st = {k: round(v, 4) if isinstance(v, float) else v for k, v in st.items()}
     print(json.dumps(st), file=sys.stderr)
