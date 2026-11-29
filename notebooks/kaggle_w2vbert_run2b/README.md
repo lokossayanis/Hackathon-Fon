@@ -20,7 +20,7 @@ Ou bien dans l'interface Kaggle : importer `w2vbert_run2b.ipynb`, ajouter les 3 
 `fongbe-w2vbert-aug` en Input, accélérateur **GPU T4** (un seul GPU est utilisé, T4 x2 convient), Internet activé
 (téléchargement de l'audio). Pas besoin de secret Hugging Face.
 
-Durée : ≈ 9,5 h (arrêt propre de l'entraînement à 9 h). Vérifier au bout de 20 minutes dans le log :
+Durée : ≈ 8,4 h (6 000 steps, arrêt propre de l'entraînement à 7,9 h ; il faut ≥ 9 h de quota GPU). Vérifier au bout de 20 minutes dans le log :
 - `exclusions #57 : 153 extraits retirés` ;
 - `pseudo-transcriptions : 1676 extraits x 3` ;
 - le contrôle de départ doit redonner le run 1 : environ **13,92 %** sur val_general.
