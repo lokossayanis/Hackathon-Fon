@@ -24,6 +24,16 @@ extraits couverts par le professeur, à vitesse 1 seulement par défaut. Affinag
 sans réentraînement contre 0.1265 à 25) : il suit le professeur trame à trame. À 25 trames/s, le professeur regroupé ne
 se décode plus qu'à 46,5 % de WER (tons et lettres doublées perdus) et la distillation dégrade l'élève (0.1265 → 0.1361).
 
+CR-CTC (`--cr-ctc`, Yao et al., ICLR 2025, recette d'icefall) : chaque lot passe deux fois avec deux SpecAugment
+différents, masquage temporel ×2,5 (jusqu'à 25 masques, 37,5 % de l'extrait). Perte = ½ (CTC_a + CTC_b) + 0,2 × ½ KL
+symétrique trame à trame entre les deux vues (cible détachée, montée linéaire sur 2 000 lots). Même calcul que l'élève
+de référence avec la moitié de la durée des lots et la moitié des epochs :
+
+    PYTHONPATH=src python scripts/train_student.py --exp runs/student-crctc --cr-ctc --max-duration 150 --epochs 30 \
+        --keep-from 20 --stop-check 15 0.1644
+
+`--stop-check E S` arrête après l'epoch E si le modèle courant y dépasse S de val_mix (point d'arrêt fixé d'avance).
+
 `--init` avance les planifications d'icefall (dropout, saut de couches) à leurs valeurs de fin d'entraînement.
 
 À chaque epoch : décodage glouton de val_general / val_bible avec le modèle courant et le modèle moyenné, WER syllabique
@@ -59,7 +69,7 @@ from fongbe_asr.data import read_manifest  # noqa: E402
 from fongbe_asr.distill import TeacherLogprobs, kd_loss  # noqa: E402
 from fongbe_asr.metric import score  # noqa: E402
 from fongbe_asr.student import (  # noqa: E402
-    CONFIGS, CharTokenizer, ZipformerCTC, count_parameters, ctc_frames_needed, fbank, greedy_decode,
+    CONFIGS, CharTokenizer, ZipformerCTC, count_parameters, ctc_frames_needed, fbank, greedy_decode, make_pad_mask,
     num_output_frames)
 from fongbe_asr.zipformer.optim import Eden, ScaledAdam  # noqa: E402
 from syllabify import syllabify  # noqa: E402
@@ -189,9 +199,10 @@ def worker_init(worker_id: int):
 
 
 # ---------------------------------------------------------------- augmentation
-def spec_augment(x: torch.Tensor, lens: torch.Tensor, gen: torch.Generator) -> torch.Tensor:
+def spec_augment(x: torch.Tensor, lens: torch.Tensor, gen: torch.Generator, time_ratio: float = 1.0) -> torch.Tensor:
     """SpecAugment de lhotse (sans time warp) : 2 masques de fréquence ≤ 27 bins, jusqu'à 10 masques de temps
-    ≤ 100 trames, au plus 15 % de l'extrait masqué en temps. x (N, T, F) sur GPU, modifié sur place."""
+    ≤ 100 trames, au plus 15 % de l'extrait masqué en temps. x (N, T, F) sur GPU, modifié sur place.
+    `time_ratio` multiplie le nombre maximal de masques de temps et la part masquée (CR-CTC : 2,5, comme icefall)."""
     n, _, nf = x.shape
     fill = x.mean()
     for k in range(n):
@@ -200,8 +211,8 @@ def spec_augment(x: torch.Tensor, lens: torch.Tensor, gen: torch.Generator) -> t
             w = int(torch.randint(0, 28, (1,), generator=gen))
             f0 = int(torch.randint(0, max(1, nf - w), (1,), generator=gen))
             x[k, :t, f0:f0 + w] = fill
-        max_total = 0.15 * t
-        num = min(10, math.ceil(max_total / 100))
+        max_total = 0.15 * time_ratio * t
+        num = min(int(10 * time_ratio), math.ceil(max_total / 100))
         max_w = int(min(100, max_total // max(num, 1)))
         for _ in range(num):
             if max_w < 1:
@@ -210,6 +221,15 @@ def spec_augment(x: torch.Tensor, lens: torch.Tensor, gen: torch.Generator) -> t
             t0 = int(torch.randint(0, max(1, t - w), (1,), generator=gen))
             x[k, t0:t0 + w] = fill
     return x
+
+
+def cr_loss(lp: torch.Tensor, out_lens: torch.Tensor) -> torch.Tensor:
+    """KL de cohérence de CR-CTC (icefall `forward_cr_ctc`) : lp (2N, T, V), les deux vues de chaque extrait à N
+    d'écart. Chaque vue prend l'autre, détachée, pour cible : somme de KL(vue b ‖ vue a) + KL(vue a ‖ vue b) sur les
+    trames valides."""
+    target = torch.roll(lp.detach(), lp.size(0) // 2, dims=0)
+    kl = F.kl_div(lp, target, reduction="none", log_target=True)
+    return kl.masked_fill(make_pad_mask(out_lens, lp.size(1)).to(lp.device).unsqueeze(-1), 0.0).sum()
 
 
 # ---------------------------------------------------------------- outils icefall
@@ -301,9 +321,17 @@ def main() -> int:
                     help="trames/s en sortie ; 50 pour distiller trame à trame un professeur à 50 trames/s")
     ap.add_argument("--kd-offset", type=int, default=6,
                     help="élève à 50 trames/s : la trame i imite la trame i + offset du professeur (mesuré : ≈ 6)")
+    ap.add_argument("--cr-ctc", action="store_true", help="CR-CTC : deux vues SpecAugment par lot + KL de cohérence")
+    ap.add_argument("--cr-loss-scale", type=float, default=0.2, help="poids de la KL de cohérence (icefall : 0,2)")
+    ap.add_argument("--time-mask-ratio", type=float, default=2.5, help="avec --cr-ctc : masquage temporel ×ratio")
+    ap.add_argument("--cr-warm-step", type=int, default=2000, help="montée linéaire du poids de la KL (lots)")
+    ap.add_argument("--stop-check", nargs=2, metavar=("EPOCH", "VAL_MIX"),
+                    help="arrête après EPOCH si le modèle courant y fait plus que VAL_MIX (point d'arrêt fixé d'avance)")
     ap.add_argument("--kd-all-speeds", action="store_true",
                     help="KL aussi sur les extraits à vitesse 0,9 / 1,1 (défaut : vitesse 1 seulement)")
     a = ap.parse_args()
+    if a.cr_ctc and (a.teacher or a.no_spec_augment):
+        ap.error("--cr-ctc : incompatible avec --teacher et --no-spec-augment")
 
     manifests = a.manifests or a.data / "manifests"
     a.exp.mkdir(parents=True, exist_ok=True)
@@ -392,6 +420,7 @@ def main() -> int:
         model.train()
         t0, tot_loss, tot_frames, tot_audio = time.time(), 0.0, 0, 0.0
         tot_kd, tot_kd_frames = 0.0, 0
+        tot_cr = 0.0
         for k, batch in enumerate(train_loader):
             if a.max_batches and k >= a.max_batches:
                 break
@@ -399,13 +428,22 @@ def main() -> int:
             if batch_idx % 10 == 1:
                 set_batch_count(model, bc_offset + batch_idx * a.max_duration / a.ref_duration)
             x, x_lens = batch["x"].to(device, non_blocking=True), batch["x_lens"].to(device)
+            targets, target_lens = batch["targets"], batch["target_lens"]
+            if a.cr_ctc:           # deux copies, masquées indépendamment (vitesse identique : perturbée avant)
+                x, x_lens = x.repeat(2, 1, 1), x_lens.repeat(2)
+                targets, target_lens = torch.cat([targets, targets]), target_lens.repeat(2)
             if not a.no_spec_augment:
-                x = spec_augment(x, x_lens, gen)
+                x = spec_augment(x, x_lens, gen, a.time_mask_ratio if a.cr_ctc else 1.0)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
                 lp, out_lens = model(x, x_lens)
-            loss = F.ctc_loss(lp.float().permute(1, 0, 2), batch["targets"], out_lens.cpu(), batch["target_lens"],
+            loss = F.ctc_loss(lp.float().permute(1, 0, 2), targets, out_lens.cpu(), target_lens,
                               blank=tok.blank_id, reduction="sum", zero_infinity=True)
             ctc = loss
+            if a.cr_ctc:
+                cr = cr_loss(lp.float(), out_lens)
+                scale = min(batch_idx / a.cr_warm_step, 1.0) * a.cr_loss_scale
+                loss = 0.5 * ctc + scale * 0.5 * cr
+                tot_cr += float(cr)
             if "teacher" in batch:
                 kd, kd_frames = kd_loss(lp.float(), out_lens, batch["teacher"].to(device, non_blocking=True),
                                         batch["teacher_lens"].to(device), offset=a.kd_offset)
@@ -424,7 +462,7 @@ def main() -> int:
             frames = int(out_lens.sum())
             tot_loss += float(ctc)
             tot_frames += frames
-            tot_audio += float(x_lens.sum()) / 100
+            tot_audio += float(x_lens.sum()) / 100 / (2 if a.cr_ctc else 1)
             if batch_idx % a.avg_period == 0:
                 update_average(model_avg, model, a.avg_period / batch_idx)
             if batch_idx % a.log_every == 0:
@@ -433,6 +471,7 @@ def main() -> int:
                 log.info(f"epoch {epoch} lot {k + 1}/{len(sampler)} (global {batch_idx}) "
                          f"perte/trame {tot_loss / max(tot_frames, 1):.4f}"
                          + (f" KL/trame {tot_kd / max(tot_kd_frames, 1):.4f}" if teacher is not None else "")
+                         + (f" CR/trame {tot_cr / max(tot_frames, 1):.4f}" if a.cr_ctc else "")
                          + f" lr {scheduler.get_last_lr()[0]:.2e} "
                          f"{tot_audio / el:.0f} s d'audio/s, mémoire GPU max {mem:.2f} Go")
 
@@ -444,6 +483,8 @@ def main() -> int:
                    "train_loss_per_frame": tot_loss / max(tot_frames, 1)}
         if teacher is not None:
             metrics["train_kd_per_frame"] = tot_kd / max(tot_kd_frames, 1)
+        if a.cr_ctc:
+            metrics["train_cr_per_frame"] = tot_cr / max(tot_frames, 1)
         for tag, m in (("cur", model), ("avg", avg_eval)):
             r = evaluate(m, val_loaders, tok, device, a.exp, f"epoch-{epoch}-{tag}")
             metrics[tag] = r
@@ -469,6 +510,10 @@ def main() -> int:
             n = int(old.stem.split("-")[1])
             if n < epoch - 1 and not (a.keep_from and n >= a.keep_from):   # … sauf ceux à moyenner ensuite
                 old.unlink()
+        if a.stop_check and epoch == int(a.stop_check[0]) and metrics["cur"]["val_mix"] > float(a.stop_check[1]):
+            log.info(f"point d'arrêt : val_mix courant {metrics['cur']['val_mix']:.4f} > {float(a.stop_check[1]):.4f} "
+                     f"à l'epoch {epoch}, arrêt")
+            break
         model.train()
     log.info(f"terminé, meilleur val_mix {best:.4f}")
     return 0
