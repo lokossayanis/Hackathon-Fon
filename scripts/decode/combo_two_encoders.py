@@ -128,10 +128,11 @@ def main():
     ap.add_argument("--bible", choices=["eleve", "w2v"], default="eleve")
     ap.add_argument("--output", type=Path, help="soumission ID,Target (test seulement)")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--w2v", default="outputs/w2vbert_aug", help="dossier des log-probs du w2v-BERT")
     a = ap.parse_args()
     vocab = json.loads((ROOT / "configs/vocab.json").read_text(encoding="utf-8"))
     A = load([f"outputs/omni300m_avg12/{a.split}_logprobs.npz"])
-    B = load([f"outputs/w2vbert_aug/{a.split}_logprobs.npz"])
+    B = load([f"{a.w2v}/{a.split}_logprobs.npz"])
     S = load(["outputs/student_logits/val_general.npz", "outputs/student_logits/val_bible.npz"] if a.split == "val"
              else ["outputs/student_logits/test.npz"]) if a.bible == "eleve" else {}
 
