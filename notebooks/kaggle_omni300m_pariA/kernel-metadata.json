@@ -1,0 +1,18 @@
+{
+  "id": "KAGGLE_USER_DAREL/fongbe-omni300m-pariA",
+  "title": "fongbe-omni300m-pariA",
+  "code_file": "omni300m_pariA.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra",
+    "lokossayanis/fongbe-omni300m-avg12"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
