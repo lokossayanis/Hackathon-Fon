@@ -130,6 +130,29 @@ Poids du rescorage revérifiés avec `tune_rescore.py` : on garde 1 / 0,5.
   « 0,3 » de Yanis correspond à 0,7 / 0,3 ; le système livré utilise 1 / 0,5.
 - Sur ce laptop (15 Go), l'export ONNX du 300M dépasse 4 Go de RAM : le lancer avec au moins 6,5 Go libres.
 
+## Système livré à deux encodeurs (#19, 3/12)
+
+`system/` = 300M avg12 int8 (convolution de positions en fp16) + w2v-BERT int8 sur la route générale + élève CR-CTC
+int8 sur la route Bible, LM finaux (`data/lm_final`), routeur. Assemblé par :
+
+```
+python scripts/export/build_system.py --model-dir runs/system_val_avg12 --out system \
+  --lm-general data/lm_final/models/general.words.4gram.bin --unigrams-general data/lm_final/general.unigrams.txt \
+  --lm-bible data/lm_final/models/bible.words.4gram.bin --unigrams-bible data/lm_final/bible.unigrams.txt \
+  --router configs/router.json --alpha 0.7 --beta 2 --alpha-bible 1.1 --beta-bible 3 --beam 64 \
+  --student-dir runs/student-crctc/onnx --rescore-weights 1 0.5 --prune-history both \
+  --w2vbert-dir runs/export_w2vbert --general-weights 0.75 0.75 --fp16-conv encode_positions
+```
+
+Seuls les LM et l'élève diffèrent du système mesuré sur la validation (`runs/system_val_2enc`, LM du train seul :
+val_mix 8,77 % de bout en bout ; avec l'élève CR-CTC sur la route Bible : 8,76 %).
+
+- `check_offline.sh system/config.json data/Test.csv 300` : hors ligne ✓, déterministe ✓, **982,9 Mo, RTF 0,378,
+  RAM 1,36 Go** ; pire cas (20 extraits les plus longs du test, 15-16 s) : RAM 1,30 Go.
+- Test complet (9 407 extraits, 5 processus d'un thread en parallèle) : RTF 0,45 par processus, 31 % des extraits
+  routés Bible. Soumission hors git, transmise à Yanis.
+- `check_offline.sh` doit être lancé depuis un shell : `unshare -rn` échoue dans une unité `systemd-run --user`.
+
 ## Limites et suite
 
 - val_bible ne contient qu'un livre (JDG), absent du LM : si les versets du test viennent de livres présents dans le
