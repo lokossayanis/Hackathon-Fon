@@ -39,6 +39,9 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                   "weights": {"main": 1.0, "student": 0.5}}} — chaque modèle de nbest_from fait son propre beam avec le
                   LM de la route (N-best réunis sans doublons, dans cet ordre), puis
                   score(h) = LM + Σ weights[m] · log P_CTC(h | m). Seuls les modèles cités pour la route tournent.
+                  Optionnel par route (#20) : "lstm": {"path": "lstm_general.npz", "weight": 0.4, "word_bonus": -1.0}
+                  ajoute weight · log P_LSTM(h) + word_bonus · nombre de mots (LM LSTM de mots en NumPy,
+                  `fongbe_asr.lstm_lm`, appris par `scripts/lm/train_lstm_lm.py`).
 Inférence déterministe (pas d'aléa, ordre fixe).
 """
 import argparse
@@ -224,6 +227,24 @@ class PyCTC:
             self.decoders[name] = build_ctcdecoder(
                 [""] + vocab[1:], kenlm_model_path=str(base / spec["path"]), unigrams=unigrams,
                 alpha=float(spec.get("alpha", cfg.get("alpha", 0.5))), beta=float(spec.get("beta", cfg.get("beta", 1.0))))
+        self.base, self.lstms = base, {}
+        for name, r in ((self.rescore or {}).get("routes") or {}).items():   # erreur de config : avant les passes
+            if r.get("lstm") and not (base / r["lstm"]["path"]).is_file():
+                raise FileNotFoundError(f"route {name} : LM LSTM {base / r['lstm']['path']} introuvable")
+
+    def lstm_extra(self, spec, beams):
+        """Score du LM LSTM (#20) à ajouter à chaque hypothèse, ou None si la route n'en a pas. Le modèle n'est chargé
+        qu'au premier décodage, après les passes acoustiques (pas d'effet sur le pic de RAM)."""
+        lc = spec.get("lstm")
+        if not lc:
+            return None
+        if lc["path"] not in self.lstms:
+            from fongbe_asr.lstm_lm import LstmLM
+            self.lstms[lc["path"]] = LstmLM(self.base / lc["path"])
+        texts = [" ".join(b[0].split()) for b in beams]
+        n_words = np.array([len(t.split()) for t in texts], dtype=np.float64)
+        lstm = self.lstms[lc["path"]].score(texts)
+        return float(lc.get("weight", 0.4)) * lstm + float(lc.get("word_bonus", 0.0)) * n_words
 
     def route_spec(self, route):
         """{"nbest_from": [modèles], "weights": {modèle: poids}} pour la route ; l'ancien format "weights": [w_prof,
@@ -256,7 +277,8 @@ class PyCTC:
                         seen.add(key)
                         beams.append(b)
         models = [m for m, w in spec["weights"].items() if w]
-        return rescore(beams, [lps[m] for m in models], [spec["weights"][m] for m in models], self.index, len(beams))
+        return rescore(beams, [lps[m] for m in models], [spec["weights"][m] for m in models], self.index, len(beams),
+                       extra=self.lstm_extra(spec, beams))
 
 
 def make_decoder(vocab, cfg, base):

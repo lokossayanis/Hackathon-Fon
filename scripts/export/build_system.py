@@ -7,6 +7,7 @@
         --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32] \
         [--student-dir data/student/onnx/eleve_zipformer_int8 --rescore-weights 1 0.5 --prune-history both]
         [--w2vbert-dir runs/export_w2vbert --general-weights 0.75 0.75 --fp16-conv encode_positions]
+        [--lstm-general runs/lstm_lm/general_final.npz --lstm-weight 0.4 --lstm-word-bonus -1]
 
 `--model-dir` est la sortie de `export_omni.py` (model.int8.onnx + vocab.json). Sans LM : décodage glouton. Sans
 `--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19).
@@ -14,7 +15,9 @@
 général = union des N-best du 300M et du w2v-BERT, rescorés par LM + 0,75 · CTC 300M + 0,75 · CTC w2v-BERT
 (`--general-weights`) ; Bible = N-best du 300M, rescoré par LM + 1 · CTC 300M + 0,5 · CTC élève (`--rescore-weights`).
 `--fp16-conv encode_positions` stocke en fp16 la convolution de positions du 300M (−16,8 Mo, voir
-`fp16_conv_weights.py`) pour tenir sous les 985 Mo avec les deux encodeurs. Écrit `system/config.json` (chemins relatifs) et `system/MANIFEST.json`
+`fp16_conv_weights.py`) pour tenir sous les 985 Mo avec les deux encodeurs. `--lstm-general` ajoute au rescorage
+du général le LM LSTM de mots (#20, `train_lstm_lm.py`) : + 0,4 · log P_LSTM − 1 par mot. Écrit `system/config.json`
+(chemins relatifs) et `system/MANIFEST.json`
 (taille et SHA-256 de chaque fichier : la taille totale est celle comptée par measure_frugality).
 """
 import argparse
@@ -50,9 +53,14 @@ def main():
     ap.add_argument("--w2vbert-dir", type=Path, help="w2v-BERT ONNX (#59) : model.int8.onnx + config.json + vocab.json")
     ap.add_argument("--general-weights", type=float, nargs=2, default=[0.75, 0.75], metavar=("PROF", "W2V"))
     ap.add_argument("--fp16-conv", metavar="MOTIF", help="poids de Conv du 300M à stocker en fp16 (ex. encode_positions)")
+    ap.add_argument("--lstm-general", type=Path, help="LM LSTM (.npz de train_lstm_lm.py, #20), rescorage du général")
+    ap.add_argument("--lstm-weight", type=float, default=0.4)
+    ap.add_argument("--lstm-word-bonus", type=float, default=-1.0)
     a = ap.parse_args()
     if (a.student_dir or a.w2vbert_dir) and not a.lm_general:
         ap.error("--student-dir / --w2vbert-dir : le rescorage N-best demande un LM (--lm-general)")
+    if a.lstm_general and not a.w2vbert_dir:
+        ap.error("--lstm-general : prévu pour le système à deux encodeurs (rescorage par route, --w2vbert-dir)")
 
     if a.out.exists():
         shutil.rmtree(a.out)
@@ -99,6 +107,10 @@ def main():
             "general": {"nbest_from": ["main", "w2vbert"],
                         "weights": {"main": a.general_weights[0], "w2vbert": a.general_weights[1]}},
             "bible": bible}}
+        if a.lstm_general:
+            cfg["decoder"]["rescore"]["routes"]["general"]["lstm"] = {
+                "path": copy(a.lstm_general, "lstm_general.npz"), "weight": a.lstm_weight,
+                "word_bonus": a.lstm_word_bonus}
     (a.out / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
 
     files = {f.name: {"bytes": f.stat().st_size, "sha256": sha256(f)} for f in sorted(a.out.iterdir())}

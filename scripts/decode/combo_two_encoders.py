@@ -29,6 +29,9 @@ Test (`--split test`) : route donnée par le routeur (configs/router.json), LM t
     python scripts/decode/combo_two_encoders.py --split test --output outputs/combo/submission.csv
     # autres encodeurs (ex. pari A, #61) :
     python scripts/decode/combo_two_encoders.py --split test --omni outputs/omni300m_pariA --w2v outputs/w2vbert_run2c --output ...
+    # LM LSTM sur la route générale (#20) : + 0,4 · log P_LSTM − 1 par mot ; .npz de scripts/lm/train_lstm_lm.py,
+    # appris sur le train seul pour --split val, sur train + validation pour --split test :
+    python scripts/decode/combo_two_encoders.py --split val --lstm runs/lstm_lm/general_train.npz
 
 Log-probs attendues (hors git) : outputs/omni300m_avg12/{val,test}_logprobs.npz, outputs/w2vbert_aug/{val,test}_logprobs.npz,
 outputs/student_logits/{val_general,val_bible,test}.npz, toutes sur l'ordre de configs/vocab.json (blank = 0).
@@ -71,11 +74,15 @@ VAL = {"general": "val_general", "bible": "val_bible"}
 _G: dict = {}
 
 
-def _init(vocab, split, bible):
+def _init(vocab, split, bible, lstm=None):
     from pyctcdecode import build_ctcdecoder
     k = 0 if split == "val" else 2
     _G["index"] = {t: i for i, t in enumerate(vocab)}
     _G["bible"] = bible
+    _G["lstm"] = None
+    if lstm:
+        from fongbe_asr.lstm_lm import LstmLM
+        _G["lstm"] = (LstmLM(ROOT / lstm[0]), lstm[1], lstm[2])
     _G["dec"] = {r: build_ctcdecoder([""] + vocab[1:], kenlm_model_path=str(ROOT / v[k]), alpha=v[4], beta=v[5],
                                      unigrams=(ROOT / v[k + 1]).read_text(encoding="utf-8").split())
                  for r, v in LM.items()}
@@ -90,10 +97,16 @@ def best_hypothesis(route, lps):
         for ph in (False, True):
             for bm in dec.decode_beams(lps[m], beam_width=BEAM, prune_history=ph)[:NBEST]:
                 hyps.setdefault(" ".join(bm[0].split()), bm[-1] - bm[-2])
+    extra = dict.fromkeys(hyps, 0.0)
+    if route == "general" and _G["lstm"]:          # LM LSTM (#20) : + poids · log P_LSTM + bonus par mot
+        lstm, w_lstm, bonus = _G["lstm"]
+        texts = list(hyps)
+        for text, v in zip(texts, lstm.score(texts)):
+            extra[text] = w_lstm * v + bonus * len(text.split())
     best, best_score = "", -np.inf
     for text, lm in hyps.items():
         ids = [_G["index"][c] for c in text if c in _G["index"]]
-        s = lm + sum(w * ctc_logprob(lps[m], ids) for m, w in (("a", wa), ("b", wb), ("s", ws)) if w)
+        s = lm + extra[text] + sum(w * ctc_logprob(lps[m], ids) for m, w in (("a", wa), ("b", wb), ("s", ws)) if w)
         if wl:
             s += wl * len(syllabify(text).split())
         if s > best_score:
@@ -119,8 +132,8 @@ def read_wav(path):
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def decode_all(jobs, vocab, split, bible, workers):
-    with get_context("fork").Pool(workers, initializer=_init, initargs=(vocab, split, bible)) as pool:
+def decode_all(jobs, vocab, split, bible, workers, lstm=None):
+    with get_context("fork").Pool(workers, initializer=_init, initargs=(vocab, split, bible, lstm)) as pool:
         return {k: (r, t) for k, r, t in pool.imap_unordered(_work, jobs, chunksize=8)}
 
 
@@ -132,6 +145,9 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--w2v", default="outputs/w2vbert_aug", help="dossier des log-probs du w2v-BERT")
     ap.add_argument("--omni", default="outputs/omni300m_avg12", help="dossier des log-probs du 300M")
+    ap.add_argument("--lstm", help="LM LSTM .npz (#20) pour la route générale ; train seul en val, train + val en test")
+    ap.add_argument("--lstm-weight", type=float, default=0.4)
+    ap.add_argument("--lstm-word-bonus", type=float, default=-1.0)
     a = ap.parse_args()
     vocab = json.loads((ROOT / "configs/vocab.json").read_text(encoding="utf-8"))
     A = load([f"{a.omni}/{a.split}_logprobs.npz"])
@@ -158,7 +174,8 @@ def main():
     need = {r: (A, B, S) if r == "bible" and a.bible == "eleve" else (A, B) for r in LM}
     miss = [k for k, r in routes.items() if any(k not in X for X in need[r])]
     assert not miss, f"{len(miss)} extraits sans log-probs (ex. {miss[0]})"
-    out = decode_all([(k, r, lps(k, r)) for k, r in routes.items()], vocab, a.split, a.bible, a.workers)
+    lstm = (a.lstm, a.lstm_weight, a.lstm_word_bonus) if a.lstm else None
+    out = decode_all([(k, r, lps(k, r)) for k, r in routes.items()], vocab, a.split, a.bible, a.workers, lstm)
 
     if a.split == "val":
         res = {}

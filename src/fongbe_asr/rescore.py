@@ -42,15 +42,19 @@ def ctc_logprob(lp: np.ndarray, labels) -> float:
     return float(m + np.log(np.exp(a[-1] - m) + np.exp(a[-2] - m)))
 
 
-def rescore(beams, logprobs: list[np.ndarray], weights: list[float], index: dict[str, int], nbest: int = 16) -> str:
+def rescore(beams, logprobs: list[np.ndarray], weights: list[float], index: dict[str, int], nbest: int = 16,
+            extra=None) -> str:
     """beams : sortie de `decoder.decode_beams(...)` du professeur. logprobs / weights : un par modèle.
-    index : symbole → indice du vocabulaire CTC (blank = 0). Renvoie la meilleure transcription."""
+    index : symbole → indice du vocabulaire CTC (blank = 0). extra : score ajouté à chaque hypothèse de beams[:nbest]
+    (ex. LM LSTM, #20), dans le même ordre. Renvoie la meilleure transcription."""
     best, best_score = "", -np.inf
-    for b in beams[:nbest]:
+    for k, b in enumerate(beams[:nbest]):
         text = " ".join(b[0].split())
         lm_part = b[-1] - b[-2]                 # combined_score - logit_score : LM + bonus de mots
         ids = [index[c] for c in text if c in index]
         s = lm_part + sum(w * ctc_logprob(lp, ids) for lp, w in zip(logprobs, weights) if w)
+        if extra is not None:
+            s += float(extra[k])
         if s > best_score:
             best, best_score = text, s
     return best
