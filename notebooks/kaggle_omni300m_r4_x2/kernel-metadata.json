@@ -1,0 +1,19 @@
+{
+  "id": "KAGGLE_USER/fongbe-omni300m-r4-x2",
+  "title": "fongbe-omni300m-r4-x2",
+  "code_file": "omni300m_r4_x2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lokossayanis/fongbe-omni300m-r3"
+  ]
+}
