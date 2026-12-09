@@ -55,6 +55,25 @@ from pathlib import Path
 for _k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ.setdefault(_k, "1")
 
+
+def limit_heap():
+    """Tas glibc compact (#61, 9/12), avant numpy / onnxruntime : sans ce réglage, la mémoire libérée entre les
+    extraits reste dans le tas fragmenté et le pic mesuré par `official/measure_frugality.py` varie de 2,07 à 2,44 Go
+    sur 24 extraits de ~15 s (route générale). Mêmes effets que MALLOC_ARENA_MAX=2, MALLOC_MMAP_THRESHOLD_=131072,
+    MALLOC_TRIM_THRESHOLD_=131072 (qui coupent aussi le seuil dynamique) : 0,90 Go, RTF 0,66 → 0,78 sur ces extraits.
+    Sorties inchangées (seule l'allocation change)."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+    except OSError:                                   # pas de glibc (macOS, Windows) : rien à faire
+        return
+    M_TRIM_THRESHOLD, M_MMAP_THRESHOLD, M_ARENA_MAX = -1, -3, -8
+    for opt, val in ((M_ARENA_MAX, 2), (M_MMAP_THRESHOLD, 128 * 1024), (M_TRIM_THRESHOLD, 128 * 1024)):
+        libc.mallopt(opt, val)
+
+
+limit_heap()
+
 import numpy as np
 import onnxruntime as ort
 
