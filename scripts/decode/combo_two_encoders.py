@@ -29,7 +29,7 @@ Test (`--split test`) : route donnée par le routeur (configs/router.json), LM t
     python scripts/decode/combo_two_encoders.py --split test --output outputs/combo/submission.csv
     # autres encodeurs (ex. pari A, #61) :
     python scripts/decode/combo_two_encoders.py --split test --omni outputs/omni300m_pariA --w2v outputs/w2vbert_run2c --output ...
-    # LM LSTM sur la route générale (#20) : + 0,4 · log P_LSTM − 1 par mot ; .npz de scripts/lm/train_lstm_lm.py,
+    # LM LSTM sur la route générale (#20) : + 0,4 · log P_LSTM (bonus par mot 0) ; .npz de scripts/lm/train_lstm_lm.py,
     # appris sur le train seul pour --split val, sur train + validation pour --split test :
     python scripts/decode/combo_two_encoders.py --split val --lstm runs/lstm_lm/general_train.npz
 
@@ -147,7 +147,7 @@ def main():
     ap.add_argument("--omni", default="outputs/omni300m_avg12", help="dossier des log-probs du 300M")
     ap.add_argument("--lstm", help="LM LSTM .npz (#20) pour la route générale ; train seul en val, train + val en test")
     ap.add_argument("--lstm-weight", type=float, default=0.4)
-    ap.add_argument("--lstm-word-bonus", type=float, default=-1.0)
+    ap.add_argument("--lstm-word-bonus", type=float, default=0.0)
     a = ap.parse_args()
     vocab = json.loads((ROOT / "configs/vocab.json").read_text(encoding="utf-8"))
     A = load([f"{a.omni}/{a.split}_logprobs.npz"])

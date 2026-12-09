@@ -7,7 +7,7 @@
         --router configs/router.json [--alpha 0.5 --beta 1.0 --beam 32] \
         [--student-dir data/student/onnx/eleve_zipformer_int8 --rescore-weights 1 0.5 --prune-history both]
         [--w2vbert-dir runs/export_w2vbert --general-weights 0.75 0.75 --fp16-conv encode_positions]
-        [--lstm-general runs/lstm_lm/general_final.npz --lstm-weight 0.4 --lstm-word-bonus -1]
+        [--lstm-general runs/lstm_lm/general_final.npz --lstm-weight 0.4 --lstm-word-bonus 0]
 
 `--model-dir` est la sortie de `export_omni.py` (model.int8.onnx + vocab.json). Sans LM : décodage glouton. Sans
 `--router` : tout passe par le LM général. `--student-dir` ajoute l'élève et le rescorage N-best (#19).
@@ -16,7 +16,8 @@ général = union des N-best du 300M et du w2v-BERT, rescorés par LM + 0,75 · 
 (`--general-weights`) ; Bible = N-best du 300M, rescoré par LM + 1 · CTC 300M + 0,5 · CTC élève (`--rescore-weights`).
 `--fp16-conv encode_positions` stocke en fp16 la convolution de positions du 300M (−16,8 Mo, voir
 `fp16_conv_weights.py`) pour tenir sous les 985 Mo avec les deux encodeurs. `--lstm-general` ajoute au rescorage
-du général le LM LSTM de mots (#20, `train_lstm_lm.py`) : + 0,4 · log P_LSTM − 1 par mot. Écrit `system/config.json`
+du général le LM LSTM de mots (#20, `train_lstm_lm.py`) : + 0,4 · log P_LSTM, sans bonus par mot (réglage de la
+validation croisée par voix sur la val int8 de pariA_Ar2_w3, 14 plis sur 14). Écrit `system/config.json`
 (chemins relatifs) et `system/MANIFEST.json`
 (taille et SHA-256 de chaque fichier : la taille totale est celle comptée par measure_frugality).
 """
@@ -55,7 +56,7 @@ def main():
     ap.add_argument("--fp16-conv", metavar="MOTIF", help="poids de Conv du 300M à stocker en fp16 (ex. encode_positions)")
     ap.add_argument("--lstm-general", type=Path, help="LM LSTM (.npz de train_lstm_lm.py, #20), rescorage du général")
     ap.add_argument("--lstm-weight", type=float, default=0.4)
-    ap.add_argument("--lstm-word-bonus", type=float, default=-1.0)
+    ap.add_argument("--lstm-word-bonus", type=float, default=0.0)
     a = ap.parse_args()
     if (a.student_dir or a.w2vbert_dir) and not a.lm_general:
         ap.error("--student-dir / --w2vbert-dir : le rescorage N-best demande un LM (--lm-general)")

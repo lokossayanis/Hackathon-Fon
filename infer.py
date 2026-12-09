@@ -39,7 +39,7 @@ Le comportement est entièrement décrit par le JSON de config (chemins relatifs
                   "weights": {"main": 1.0, "student": 0.5}}} — chaque modèle de nbest_from fait son propre beam avec le
                   LM de la route (N-best réunis sans doublons, dans cet ordre), puis
                   score(h) = LM + Σ weights[m] · log P_CTC(h | m). Seuls les modèles cités pour la route tournent.
-                  Optionnel par route (#20) : "lstm": {"path": "lstm_general.npz", "weight": 0.4, "word_bonus": -1.0}
+                  Optionnel par route (#20) : "lstm": {"path": "lstm_general.npz", "weight": 0.4, "word_bonus": 0.0}
                   ajoute weight · log P_LSTM(h) + word_bonus · nombre de mots (LM LSTM de mots en NumPy,
                   `fongbe_asr.lstm_lm`, appris par `scripts/lm/train_lstm_lm.py`).
 Inférence déterministe (pas d'aléa, ordre fixe).
