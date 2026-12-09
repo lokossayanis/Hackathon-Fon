@@ -1,0 +1,19 @@
+{
+  "id": "lokossayanis/fongbe-omni300m-r4",
+  "title": "fongbe-omni300m-r4",
+  "code_file": "omni300m_r4.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lokossayanis/fongbe-omni300m-r3"
+  ]
+}
