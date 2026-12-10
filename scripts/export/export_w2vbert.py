@@ -175,6 +175,11 @@ def main():
     # depthwise (0,1 Mo chacune) restent en fp32 (ConvInteger depthwise : lent et sans gain de taille)
     graph = onnx.load(str(fp32), load_external_data=False).graph
     depthwise = [n.name for n in graph.node if n.op_type == "Conv" and any("depthwise" in i for i in n.input)]
+    # L'export TorchScript écrit un fichier par poids (onnx__MatMul_…, model.wav2vec2_bert.…, sans suffixe .data) :
+    # on les liste depuis le graphe pour la taille fp32 et pour le nettoyage
+    fp32_files = [fp32] + sorted({a.out / e.value for t in graph.initializer
+                                  if t.data_location == onnx.TensorProto.EXTERNAL
+                                  for e in t.external_data if e.key == "location"})
     del graph
     quantize_dynamic(str(fp32), str(int8), op_types_to_quantize=["MatMul", "Gemm", "Conv"],
                      nodes_to_exclude=depthwise, weight_type=QuantType.QInt8)
@@ -203,7 +208,7 @@ def main():
 
     report = {"source": str(ck), "vocab": len(vocab), "padding_value": pad_value,
               "positions_banded_max_abs_diff": diff_patch,
-              "size_fp32_mb": round(sum(f.stat().st_size for f in a.out.iterdir() if f.name.startswith("model.fp32")) / 1e6, 1),
+              "size_fp32_mb": round(sum(f.stat().st_size for f in fp32_files) / 1e6, 1),
               "size_int8_mb": round(sum(f.stat().st_size for f in a.out.iterdir() if f.name.startswith("model.int8")) / 1e6, 1),
               "check": {"utterances": [u for u, _, _ in feats], "max_s": a.max_check_s}, **res}
     shutil.copy(vocab_path, a.out / "vocab.json")
@@ -211,9 +216,8 @@ def main():
         "model": "model.int8.onnx", "frontend": "w2vbert", "padding_value": pad_value, "vocab": "vocab.json",
         "max_chunk_s": 15.0, "frame_rate": 25}, indent=1), encoding="utf-8")
     if not a.keep_fp32:
-        for f in list(a.out.iterdir()):
-            if f.name.startswith("model.fp32") or (f.suffix == ".data" and not f.name.startswith("model.int8")):
-                f.unlink()
+        for f in fp32_files:
+            f.unlink(missing_ok=True)
     (a.out / "export_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, indent=1, ensure_ascii=False))
 
