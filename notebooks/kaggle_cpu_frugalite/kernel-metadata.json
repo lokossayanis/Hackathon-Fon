@@ -1,0 +1,18 @@
+{
+  "id": "KAGGLE_USER/fongbe-cpu-frugalite",
+  "title": "fongbe-cpu-frugalite",
+  "code_file": "cpu_frugalite.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "raoulprinceagbodjan/fongbe-system-livre"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
