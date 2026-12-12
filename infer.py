@@ -369,9 +369,10 @@ def main():
         routes.append(route)
         t1 = time.perf_counter()
         st["route_s"] += t1 - t0
-        lp, n = run_chunks(model, x, max_chunk)
-        keep(i, "main", lp)
-        st["chunks"] += n
+        if "main" in decoder.needs(route):              # système rapide (#61) : pas de 300M sur une route sans lui
+            lp, n = run_chunks(model, x, max_chunk)
+            keep(i, "main", lp)
+            st["chunks"] += n
         t2 = time.perf_counter()
         st["acoustic_s"] += t2 - t1
         if student and "student" in decoder.needs(route):
@@ -397,7 +398,8 @@ def main():
         text = " ".join(decoder(lps, routes[i]).split())
         st["decode_s"] += time.perf_counter() - t0
         if dump:
-            np.save(dump / f"{r['id']}.npy", lps["main"].astype(np.float16))
+            if "main" in lps:
+                np.save(dump / f"{r['id']}.npy", lps["main"].astype(np.float16))
             for k in ("student", "w2vbert"):
                 if k in lps:
                     np.save(dump / f"{r['id']}.{k}.npy", lps[k].astype(np.float16))
