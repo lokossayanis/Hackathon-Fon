@@ -1,0 +1,19 @@
+{
+  "id": "KAGGLE_USER/fongbe-w2vbert-r3-x2",
+  "title": "fongbe-w2vbert-r3-x2",
+  "code_file": "w2vbert_r3_x2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lokossayanis/fongbe-w2vbert-r2"
+  ]
+}

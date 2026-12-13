@@ -6,7 +6,7 @@
 
 Sorties dans --out : model/ (poids moyens + configs du 1er modèle), {val,test}_logprobs.npz (float16, trames valides,
 25 trames/s, ordre de configs/vocab.json : comme `dump_logprobs` des notebooks), val_report.json (WER glouton pondéré
-par √n syllabes, par split). Un extrait par passe (pas de remplissage), fp32.
+par √n syllabes, par split). Un extrait par passe (pas de remplissage), fp32 sur CPU, fp16 (autocast) sur GPU.
 """
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import torch
-from safetensors.torch import load_file, save_file
+from safetensors import safe_open
+from safetensors.torch import save_file
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "official")]
@@ -32,11 +33,20 @@ from syllabify import syllabify  # noqa: E402
 
 def soup(models: list[Path], out: Path):
     out.mkdir(parents=True, exist_ok=True)
-    states = [load_file(str(m / "model.safetensors")) for m in models]
-    keys = states[0].keys()
-    assert all(s.keys() == keys for s in states), "architectures différentes"
-    avg = {k: (sum(s[k].double() for s in states) / len(states)).to(states[0][k].dtype)
-           if states[0][k].is_floating_point() else states[0][k] for k in keys}
+    # tenseur par tenseur : mémoire ≈ un seul modèle, même avec 3 modèles ou plus
+    files = [safe_open(str(m / "model.safetensors"), "pt") for m in models]
+    keys = list(files[0].keys())
+    assert all(set(f.keys()) == set(keys) for f in files), "architectures différentes"
+    avg = {}
+    for k in keys:
+        t0 = files[0].get_tensor(k)
+        if t0.is_floating_point():
+            acc = t0.double()
+            for f in files[1:]:
+                acc += f.get_tensor(k).double()
+            avg[k] = (acc / len(files)).to(t0.dtype)
+        else:
+            avg[k] = t0
     save_file(avg, str(out / "model.safetensors"), metadata={"format": "pt"})
     for f in models[0].iterdir():
         if f.name != "model.safetensors" and f.is_file():
@@ -59,7 +69,9 @@ def items(split):
 def dump(model_dir: Path, out: Path, split: str, vocab: list[str]):
     from transformers import SeamlessM4TFeatureExtractor, Wav2Vec2BertForCTC
     fe = SeamlessM4TFeatureExtractor.from_pretrained(model_dir)
-    model = Wav2Vec2BertForCTC.from_pretrained(model_dir).eval()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = Wav2Vec2BertForCTC.from_pretrained(model_dir).eval().to(device)
+    print("inférence sur", torch.cuda.get_device_name(0) if device == "cuda" else "CPU", flush=True)
     assert model.lm_head.out_features == len(vocab)
     res, hyps, refs, t0, audio_s = {}, {}, {}, time.time(), 0.0
     todo = list(items(split))
@@ -69,7 +81,10 @@ def dump(model_dir: Path, out: Path, split: str, vocab: list[str]):
         x = x if x.ndim == 1 else x.mean(axis=1)
         audio_s += len(x) / sr
         b = fe(x, sampling_rate=16000, return_attention_mask=True, return_tensors="pt")
-        lp = torch.log_softmax(model(**b).logits.float(), -1)[0]
+        b = {k: v.to(device) for k, v in b.items()}
+        with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=device == "cuda"):
+            logits = model(**b).logits
+        lp = torch.log_softmax(logits.float(), -1)[0].cpu()
         lp = lp[: int(model._get_feat_extract_output_lengths(b["attention_mask"].sum(-1))[0])]
         res[i] = lp.numpy().astype(np.float16)
         if target is not None:

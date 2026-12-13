@@ -1,0 +1,21 @@
+{
+  "id": "KAGGLE_USER/fongbe-w2vbert-soup-r6x3",
+  "title": "fongbe-w2vbert-soup-r6x3",
+  "code_file": "w2vbert_soup_r6x3.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "lokossayanis/fongbe-csv",
+    "lokossayanis/fongbe-code",
+    "lokossayanis/fongbe-extra"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "jeanvictorbrun/fongbe-w2vbert-r6-x2",
+    "charlyluck/fongbe-w2vbert-r6-x2-s59",
+    "dareldahzoundji/fongbe-w2vbert-r6-x2"
+  ]
+}
